@@ -1,0 +1,236 @@
+# SPEC: bootc support for the Yocto Project (meta-bootc)
+
+**Status:** Draft for review
+**Date:** 2026-07-17
+**Author:** Claude (with Rob Woolley)
+
+## 1. Overview
+
+Add [bootc](https://github.com/bootc-dev/bootc) (bootable containers) support to the
+Yocto Project as a new standalone layer, **meta-bootc**, targeting the **wrynose**
+(6.0) release series and using the latest container stack from
+**meta-virtualization** (wrynose branch).
+
+bootc's model: an OCI container image containing a full OS (kernel under
+`/usr/lib/modules/<ver>/vmlinuz`, systemd, ostree) is the source of truth. A disk
+image is the physical instantiation; at runtime, `bootc upgrade`/`bootc switch`
+pull a new container image and stage it as a new ostree deployment, giving
+transactional, image-based OS updates.
+
+### Goals
+
+1. A `bootc` recipe (v1.16.4, latest stable) that cross-compiles for any MACHINE.
+2. Image classes that produce, from a normal Yocto rootfs:
+   - **(a)** a bootc-compatible **OCI container image** (the upgrade source of truth), and
+   - **(b)** a bootable **UEFI disk image** (wic) with an ostree deployment whose
+     origin points at (a), so `bootc status`/`upgrade`/`switch` work on the target.
+3. MACHINE-agnostic design, validated on **qemux86-64** booting under **OVMF (UEFI)**.
+4. Automated testing: OEQA runtime tests via `testimage` **plus** a convenience
+   script for quick local QEMU runs.
+5. Reproducible environment via **bitbake-setup** with a JSON configuration
+   extending the official `oe-nodistro-wrynose` registry entry.
+
+### Non-goals (this iteration)
+
+- Legacy BIOS boot (UEFI only; BIOS documented as future work).
+- bootupd integration (no bootupd recipe exists in any layer; bootloader updates
+  are out of scope — GRUB is installed once at disk-image creation time).
+- composefs-backed storage (bootc supports it; we start with plain ostree,
+  composefs is future work).
+- SecureBoot, disk encryption, aboot/other bootloaders.
+- Building the disk image *from* the OCI image with `bootc install`/
+  `bootc-image-builder` (requires running the target container under a privileged
+  podman at build time — not possible in a cross-build; see §6.3).
+
+## 2. Pinned versions
+
+| Component | Version / branch | Source |
+|---|---|---|
+| bitbake | 2.18 | git.openembedded.org/bitbake |
+| openembedded-core | wrynose | git.openembedded.org/openembedded-core |
+| meta-openembedded | wrynose (meta-oe, meta-python, meta-networking, meta-filesystems) | git.openembedded.org/meta-openembedded |
+| meta-virtualization | wrynose | git.yoctoproject.org/meta-virtualization |
+| bootc | v1.16.4 | github.com/bootc-dev/bootc (crate:// vendored deps) |
+| ostree | 2026.1 (from meta-oe) | existing recipe |
+| Init | systemd (required by bootc) | oe-core |
+| Firmware | OVMF (`ovmf` from oe-core) | existing recipe |
+
+## 3. Repository / environment layout
+
+```
+yocto-bootc/                      # this project
+├── SPEC.md                       # this document
+├── meta-bootc/                   # the deliverable layer
+└── bootc-wrynose.conf.json       # bitbake-setup configuration
+```
+
+`bootc-wrynose.conf.json` extends the upstream `oe-nodistro-wrynose` config with
+meta-openembedded, meta-virtualization, and meta-bootc (as a local layer), plus a
+`bootc` configuration entry that selects the needed layers, `machine/qemux86-64`
+fragment, systemd, and testimage settings. Setup is one command:
+
+```
+bitbake-setup init ./bootc-wrynose.conf.json
+```
+
+bitbake-setup places builds under `~/builds` by default; we will configure its
+top-level directory inside this project (or honor the user's existing
+bitbake-setup settings) — decided at implementation time based on disk layout.
+
+## 4. Layer design: meta-bootc
+
+```
+meta-bootc/
+├── conf/layer.conf                       # LAYERSERIES_COMPAT = "wrynose"; depends: core, meta-oe, virtualization-layer
+├── classes-recipe/
+│   ├── bootc-oci-image.bbclass           # rootfs → bootc-compatible OCI archive
+│   └── bootc-disk-image.bbclass          # rootfs → ostree repo → wic UEFI disk
+├── recipes-bootc/bootc/
+│   ├── bootc_1.16.4.bb                   # cargo-based recipe
+│   ├── bootc-crates.inc                  # generated crate:// list
+│   └── files/                            # systemd units tweaks, patches if needed
+├── recipes-bootc/images/
+│   └── bootc-image-base.bb               # reference image (systemd + bootc + podman)
+├── recipes-bsp/ovmf/                     # only if oe-core needs appends (expected: none)
+├── wic/bootc-efi.wks.in                  # ESP + root(ostree) layout
+├── lib/oeqa/runtime/cases/bootc.py       # OEQA runtime tests
+├── scripts/run-bootc-qemu.sh             # convenience QEMU launcher
+├── conf/templates/… or fragments/        # OE config fragment(s): systemd, testimage, bootc image opts
+└── README.md                             # setup, build, test, porting-to-new-MACHINE guide
+```
+
+### 4.1 `bootc` recipe
+
+- `inherit cargo cargo-update-recipe-crates`; SRC_URI from the v1.16.4 tag +
+  generated `bootc-crates.inc` (`bitbake -c update_crates bootc` maintains it).
+- Runtime deps: `ostree`, `skopeo` (image pulls use containers-image via skopeo
+  where needed), `util-linux`, `systemd`.
+- Build deps: `ostree` (libostree via pkg-config), `openssl`, `glib-2.0`.
+- Installs: `/usr/bin/bootc`, systemd units (`bootc-fetch-apply-updates.timer`
+  etc.), man pages off by default.
+- `BBCLASSEXTEND = "native"` is **not** attempted (bootc is target-only;
+  build-time work uses ostree-native + standard OCI tooling instead).
+
+### 4.2 `bootc-oci-image.bbclass` (artifact a)
+
+Runs after `do_rootfs` on an image recipe:
+
+1. Verify bootc conventions in the rootfs: kernel + initramfs staged as
+   `/usr/lib/modules/${KERNEL_VERSION}/vmlinuz` and `initramfs.img` (class
+   relocates them from `/boot`), `/usr` layout, machine-id absent,
+   `/var` content moved to systemd-tmpfiles factory defaults where practical.
+2. `ostree commit` the prepared rootfs into a build-side bare-user repo
+   (**ostree-native**; see risk R2).
+3. Encapsulate the commit as an OCI archive. Primary: `ostree container
+   encapsulate` if available in ostree 2026.1-native; fallback: assemble the OCI
+   image directly from the committed tree using `sloci-image`/`umoci`
+   (meta-virtualization) with the required config: label `containers.bootc=1`,
+   `ostree.bootable=true`, kernel in `/usr/lib/modules`.
+4. Deploy artifacts: `${IMGDEPLOYDIR}/${IMAGE_NAME}.bootc-oci.tar` (+ symlink),
+   with the canonical image reference recorded (e.g.
+   `ostree-unverified-image:oci-archive:...` / configurable
+   `BOOTC_IMAGE_REFERENCE` for a registry URL).
+
+Variables: `BOOTC_IMAGE_REFERENCE`, `BOOTC_OCI_TAG`, `BOOTC_OSNAME` (default
+`yocto`).
+
+### 4.3 `bootc-disk-image.bbclass` + `bootc-efi.wks.in` (artifact b)
+
+Build-time equivalent of `bootc install to-filesystem`, done with host tools
+(no target code execution):
+
+1. From the same ostree commit, `ostree admin init-fs` + `os-init` + `deploy`
+   into a staging root (ostree-native), producing `/ostree/deploy/<osname>/...`
+   with the three-way `/etc` merge and bootloader entries
+   (`/boot/loader/entries`).
+2. Write the deployment **origin file** with
+   `container-image-reference=<BOOTC_IMAGE_REFERENCE>` so bootc recognizes and
+   can upgrade the deployment (risk R1).
+3. wic assembles: ESP (grub-efi standalone + `grub.cfg` using ostree's grub2
+   integration, `bootfs`), root partition carrying the ostree sysroot.
+   `root=` karg via `ostree=` boot argument as standard for ostree systems.
+4. Output: `${IMAGE_NAME}.wic{,.qcow2}` bootable directly by
+   `runqemu ... ovmf` or the convenience script.
+
+MACHINE-agnostic: the classes only assume UEFI + wic; kernel/dtb specifics stay
+in normal Yocto machine config. qemux86-64 is the reference and CI target.
+
+### 4.4 Reference image
+
+`bootc-image-base.bb`: `core-image` based; systemd, `bootc`, `ostree`, `podman`
+(from meta-virtualization, exercising the latest container work: netavark,
+aardvark-dns, crun), ssh server for testimage. Inherits both classes.
+
+## 5. Testing
+
+### 5.1 OEQA (`bitbake bootc-image-base -c testimage`)
+
+Runtime cases in `lib/oeqa/runtime/cases/bootc.py`, run against the wic image
+booted under OVMF via the standard testimage/runqemu machinery:
+
+| Test | Assertion |
+|---|---|
+| `test_boot_systemd` | system reaches `running`/`degraded==false` state |
+| `test_bootc_status` | `bootc status --json` shows the booted deployment with our image reference |
+| `test_ostree_state` | `ostree admin status` shows one deployment, correct osname |
+| `test_podman_smoke` | `podman run --rm <local oci-archive> true` succeeds (no network pulls) |
+| `test_bootc_upgrade` (stretch) | serve the OCI archive to the guest (virtfs/9p share or TCP registry), `bootc switch` + reboot lands on new deployment |
+
+The upgrade test is a **stretch goal** in this iteration: pass/fail of the first
+four is the acceptance gate; the upgrade test may land as `@skipUnless` on an
+env knob if guest↔host image transport proves fragile.
+
+### 5.2 Convenience script
+
+`scripts/run-bootc-qemu.sh`: wraps `runqemu bootc-image-base wic ovmf
+nographic` with sane defaults; `--ssh` port-forward flag for interactive
+poking.
+
+## 6. Risks & mitigations
+
+- **R1 — bootc may not accept a hand-deployed ostree sysroot.** bootc expects
+  deployments it (or rpm-ostree) created. Mitigation: craft the origin file and
+  sysroot exactly as `bootc install` does (verified against bootc 1.16 source);
+  fallback is patching bootc's compatibility check (carried in the recipe as a
+  clearly-marked patch) — acceptable for a first iteration, flagged upstream.
+- **R2 — ostree-native availability.** meta-oe's ostree recipe may not
+  BBCLASSEXTEND to native, or native may lack the container/encapsulate CLI.
+  Mitigation: `.bbappend` (or bundled recipe) enabling native + required
+  configure flags; OCI fallback path via umoci/sloci-image needs no ostree
+  container support.
+- **R3 — Disk space (82 GB free).** Full build with rust + container stack +
+  systemd estimated 50–70 GB. Mitigation: `INHERIT += "rm_work"` in the build
+  config fragment, single MACHINE, monitor with `df` between phases.
+- **R4 — bootc crate vendoring.** ~400 crates; `cargo-update-recipe-crates`
+  automates it, but any crate needing host libs (e.g. `openssl-sys`,
+  `ostree-sys`) needs DEPENDS wiring. Known-quantity work, just fiddly.
+- **R5 — First-boot writable state.** bootc/ostree expect `/var` and `/etc`
+  semantics (systemd-tmpfiles population, `/etc` three-way merge). Yocto images
+  put real content in `/var`. Mitigation: class moves `/var` content into
+  tmpfiles.d factory handling; documented limitation for packages that don't
+  cope.
+
+## 7. Milestones & acceptance criteria
+
+| # | Milestone | Acceptance |
+|---|---|---|
+| M0 | Environment | `bitbake-setup init` from our JSON checks out all wrynose layers; `bitbake -p` parses with meta-bootc added |
+| M1 | bootc recipe | `bitbake bootc` succeeds for qemux86-64; binary present in a testable image; `bootc --version` == 1.16.4 |
+| M2 | OCI artifact | `bootc-image-base.bootc-oci.tar` produced; `skopeo inspect` shows bootc labels; kernel present under `/usr/lib/modules` |
+| M3 | Disk artifact | wic image boots under OVMF in QEMU to a systemd login; rootfs is an ostree deployment |
+| M4 | bootc functional | `bootc status` on the booted system reports the container image reference (R1 retired) |
+| M5 | Automated tests | `-c testimage` green on the four core tests; convenience script works |
+| M6 | Docs | README covers setup, build, test, adding a new MACHINE |
+
+Each milestone lands as a coherent commit(s) in this project (git init as part
+of M0). Implementation proceeds strictly in milestone order; spec updated if
+reality diverges (spec-driven: the spec stays the source of truth).
+
+## 8. Open questions (non-blocking, defaults chosen)
+
+1. **DISTRO**: nodistro with config fragments (default) vs a tiny `bootc-os`
+   distro conf in the layer. Default: fragments, to stay closest to the
+   upstream bitbake-setup example.
+2. **Image compression**: ship `.wic` raw + qcow2 conversion (default) or raw only.
+3. **BOOTC_IMAGE_REFERENCE default**: local `oci-archive:` path (default) vs a
+   placeholder registry URL.
