@@ -1,0 +1,6 @@
+# bootstrap clone of bitbake (bitbake-setup lives here)
+/bitbake/
+# bitbake-setup top directory (setups, layers, build output)
+/build/
+__pycache__/
+*.pyc

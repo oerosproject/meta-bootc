@@ -1,0 +1,70 @@
+{
+    "description": "Yocto Project bootc support - OE wrynose + meta-virtualization + meta-bootc",
+    "expires": "2030-05-31",
+    "version": "1.0",
+    "sources": {
+        "bitbake": {
+            "git-remote": {
+                "uri": "https://git.openembedded.org/bitbake",
+                "branch": "2.18",
+                "rev": "2.18"
+            }
+        },
+        "openembedded-core": {
+            "git-remote": {
+                "uri": "https://git.openembedded.org/openembedded-core",
+                "branch": "wrynose",
+                "rev": "wrynose"
+            }
+        },
+        "meta-openembedded": {
+            "git-remote": {
+                "uri": "https://git.openembedded.org/meta-openembedded",
+                "branch": "wrynose",
+                "rev": "wrynose"
+            }
+        },
+        "meta-virtualization": {
+            "git-remote": {
+                "uri": "https://git.yoctoproject.org/meta-virtualization",
+                "branch": "wrynose",
+                "rev": "wrynose"
+            }
+        }
+    },
+    "bitbake-setup": {
+        "configurations": [
+        {
+            "name": "bootc",
+            "description": "bootc-enabled OpenEmbedded 'nodistro' with meta-virtualization container stack",
+            "setup-dir-name": "bootc-$machine",
+            "bb-layers": [
+                "openembedded-core/meta",
+                "meta-openembedded/meta-oe",
+                "meta-openembedded/meta-python",
+                "meta-openembedded/meta-networking",
+                "meta-openembedded/meta-filesystems",
+                "meta-virtualization"
+            ],
+            "bb-layers-file-relative": [
+                "meta-bootc"
+            ],
+            "oe-fragments": [
+                "bootc/base",
+                "bootc/testing",
+                "bootc/rm-work"
+            ],
+            "oe-fragments-one-of": {
+                "machine": {
+                    "description": "Target machines",
+                    "options": [
+                        { "name": "machine/qemux86-64", "description": "x86-64 system on QEMU (reference, tested)" },
+                        { "name": "machine/qemuarm64", "description": "ARMv8 system on QEMU (best effort)" },
+                        { "name": "machine/qemuriscv64", "description": "RISC-V system on QEMU (best effort)" }
+                    ]
+                }
+            }
+        }
+        ]
+    }
+}
