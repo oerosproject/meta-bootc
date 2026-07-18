@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Draft for review
+**Status:** Approved; implementation in progress (see §9 implementation notes)
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -226,7 +226,63 @@ Each milestone lands as a coherent commit(s) in this project (git init as part
 of M0). Implementation proceeds strictly in milestone order; spec updated if
 reality diverges (spec-driven: the spec stays the source of truth).
 
-## 8. Open questions (non-blocking, defaults chosen)
+## 8. Implementation notes (deltas from the original design)
+
+Decisions made while implementing, kept here so the spec stays authoritative:
+
+- **Fragments are namespaced by layer collection**: the fragments are
+  `bootc/base`, `bootc/testing`, `bootc/rm-work` (collection name `bootc`,
+  flat files under `conf/fragments/`), and require
+  `BB_CONF_FRAGMENT_SUMMARY`/`_DESCRIPTION` variables.
+- **wic is an external project in wrynose** (`wic_0.3.0`): custom bootloader
+  configfiles are no longer searchable from layers, so the ESP is assembled
+  as a plain directory (`BOOTC_ESP_DIR`: grub-efi binary + stub grub.cfg) and
+  turned into the vfat partition with the generic `rootfs` source plugin —
+  no `bootimg-efi` involvement. wks files live in `files/wic/` (the wrynose
+  `WKS_SEARCH_PATH`).
+- **Boot chain**: ESP stub grub.cfg (`set root=(hd0,gpt2)`) chains to
+  `/boot/grub2/grub.cfg` on the root partition, which ostree(-native)
+  generates from the BLS entries via its bundled `ostree-grub-generator`
+  (`OSTREE_BOOT_PARTITION=/boot` at build time). A meta-bootc bbappend adds
+  `builtin-grub2-mkconfig` to target ostree so on-device upgrades regenerate
+  the same file; the ESP stub never changes.
+- **ostree-native availability** (risk R2): retired — meta-oe's ostree already
+  BBCLASSEXTENDs to native and its native config bundles the grub generator.
+- **bootc git-sourced crates** (composefs-rs, bcvk are cargo *workspaces*):
+  oe-core's `cargo_common_do_patch_paths` only patches repo-root crates, so
+  the recipe disables it and writes per-crate `[patch]` entries pointing into
+  each workspace's `crates/` subdirectories.
+- **Initramfs**: `bootc-initramfs` (initramfs-framework: udev + rootfs +
+  a new `initramfs-module-ostree` running `ostree-prepare-root` from
+  meta-oe's `ostree-switchroot` package) is bundled into the image at
+  `/usr/lib/modules/<kver>/initramfs.img`, per bootc convention.
+- **/var handling**: rootfs `/var` content moves to `/usr/share/factory/var`
+  with generated `tmpfiles.d` `C` entries (bootc model: /var is machine-local
+  state seeded on first boot). Symlinks and `/var/volatile` stay in the image
+  (runtime plumbing other rootfs machinery relies on). The move happens in
+  `IMAGE_PREPROCESS_COMMAND`, not `ROOTFS_POSTPROCESS_COMMAND`, because the
+  package manager needs its /var state during the rest of do_rootfs.
+- **Boot chain, refined**: ostree's grub2 backend writes the generated config
+  to `boot/loader.<N>/grub.cfg` (swapped via the `boot/loader` symlink);
+  `boot/grub2/grub.cfg` is a static installer-created redirect. The ESP stub
+  therefore chains to `/boot/loader/grub.cfg`. Kernel args use
+  `--karg-append` (plain `--karg` collapses repeated keys like `console=`),
+  and the serial console is listed last so userspace output lands on it.
+- **Initramfs pivot**: meta-oe packages only the *static* PID1-only
+  `ostree-prepare-root`, and the full variant would drag glib into the
+  initramfs. `initramfs-module-ostree` therefore implements the classic
+  prepare-root sequence in shell (bind deployment, expose physical sysroot
+  at /sysroot, pre-mount /run with the `ostree-booted` marker, move onto
+  `$ROOTFS_DIR`). /var comes from the stateroot at runtime via ostree's own
+  systemd generator.
+- **pseudo in wrynose is allowlist-based**: custom image tasks staging trees
+  outside the standard rootfs/image dirs must extend
+  `PSEUDO_INCLUDE_PATHS`, and file copies under pseudo should use tar pipes
+  rather than `cp -a`.
+- **wic 0.3.0 uses sfdisk**: GPT partition types must be full GUIDs
+  (`EF00`-style sgdisk shorthand fails).
+
+## 9. Open questions (non-blocking, defaults chosen)
 
 1. **DISTRO**: nodistro with config fragments (default) vs a tiny `bootc-os`
    distro conf in the layer. Default: fragments, to stay closest to the

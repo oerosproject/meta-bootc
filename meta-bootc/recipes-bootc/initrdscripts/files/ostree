@@ -1,0 +1,49 @@
+#!/bin/sh
+# initramfs-framework module preparing an ostree deployment root.
+#
+# Runs after the rootfs module has mounted the physical sysroot at
+# $ROOTFS_DIR. Re-points $ROOTFS_DIR at the deployment selected by the
+# ostree= kernel argument (the classic ostree-prepare-root sequence); the
+# finish module then switch_roots into it.
+#
+# meta-oe's ostree packages the static PID1-only ostree-prepare-root, and
+# the full variant would pull glib into the initramfs, so the sequence is
+# done directly here:
+#   - bind-mount the resolved deployment over a staging point
+#   - expose the physical sysroot at /sysroot inside it
+#   - pre-mount /run with the ostree-booted marker (systemd keeps an
+#     existing /run mount, so ostree/bootc tooling sees an ostree boot)
+#   - move the assembled tree onto $ROOTFS_DIR
+#
+# /var is mounted from the stateroot at runtime by ostree-system-generator
+# (shipped in the ostree package); /etc is the deployment's merged etc.
+
+ostree_enabled() {
+    [ -n "$bootparam_ostree" ] || return 1
+    return 0
+}
+
+ostree_run() {
+    if [ -z "$ROOTFS_DIR" ]; then
+        fatal "ostree: ROOTFS_DIR is not set"
+    fi
+    if ! mountpoint -q "$ROOTFS_DIR"; then
+        fatal "ostree: $ROOTFS_DIR is not mounted"
+    fi
+
+    deploy=$(readlink -f "$ROOTFS_DIR$bootparam_ostree")
+    if [ ! -d "$deploy" ]; then
+        fatal "ostree: deployment '$bootparam_ostree' not found under $ROOTFS_DIR"
+    fi
+    info "ostree: preparing deployment root $deploy"
+
+    mkdir -p /sysroot.tmp
+    mount -o bind "$deploy" /sysroot.tmp || fatal "ostree: bind of deployment failed"
+    mount -o bind "$ROOTFS_DIR" /sysroot.tmp/sysroot || fatal "ostree: bind of sysroot failed"
+
+    mount -t tmpfs -o mode=0755,nodev,nosuid tmpfs /sysroot.tmp/run || \
+        fatal "ostree: mounting /run failed"
+    touch /sysroot.tmp/run/ostree-booted
+
+    mount -o move /sysroot.tmp "$ROOTFS_DIR" || fatal "ostree: final move failed"
+}
