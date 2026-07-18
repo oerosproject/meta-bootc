@@ -16,7 +16,10 @@
 # /boot/grub2/grub.cfg on the root partition, and the root partition
 # carrying the physical sysroot.
 
-inherit bootc-image
+# The OCI container image is bootc's source of truth: the deployed commit
+# embeds its manifest metadata so 'bootc status'/'upgrade' can relate the
+# booted deployment to the container image.
+inherit bootc-oci-image
 
 require conf/image-uefi.conf
 
@@ -63,11 +66,23 @@ fakeroot do_bootc_sysroot() {
         mv ${BOOTC_OSTREE_TREE}/etc ${BOOTC_OSTREE_TREE}/usr/etc
     fi
 
+    # bootc identifies a deployment's container image through OCI manifest
+    # metadata on the commit (see manifest_data_from_commitmeta in
+    # ostree-ext); take it from the OCI artifact built by do_image_oci
+    oci_dir=${IMGDEPLOYDIR}/${IMAGE_BASENAME}-${OCI_IMAGE_TAG}-oci
+    manifest_digest=$(python3 -c "import json; print(json.load(open('$oci_dir/index.json'))['manifests'][0]['digest'])")
+    manifest_path=$oci_dir/blobs/$(echo $manifest_digest | tr : /)
+    config_digest=$(python3 -c "import json; print(json.load(open('$manifest_path'))['config']['digest'])")
+    config_path=$oci_dir/blobs/$(echo $config_digest | tr : /)
+
     ostree --repo=${BOOTC_OSTREE_REPO} init --mode=bare-user
     ostree --repo=${BOOTC_OSTREE_REPO} commit \
         --branch=${BOOTC_OSTREE_REF} \
         --tree=dir=${BOOTC_OSTREE_TREE} \
         --bootable \
+        --add-metadata-string=ostree.manifest-digest=$manifest_digest \
+        --add-metadata-string="ostree.manifest=$(cat $manifest_path)" \
+        --add-metadata-string="ostree.container.image-config=$(cat $config_path)" \
         --subject "${IMAGE_BASENAME} build ${DATETIME}"
 
     # 2. Physical sysroot
@@ -84,6 +99,15 @@ fakeroot do_bootc_sysroot() {
     # 3. Deploy (--karg-append: plain --karg replaces same-key args, which
     #    would collapse multiple console= settings into one)
     ostree --repo=${BOOTC_SYSROOT_DIR}/ostree/repo pull-local ${BOOTC_OSTREE_REPO} ${BOOTC_OSTREE_REF}
+
+    # bootc/ostree-ext resolves each OCI layer through a
+    # ostree/container/blob/<escaped digest> ref (':' escapes to _3A_). Our
+    # single layer's content is exactly the committed tree, so point its ref
+    # at the same commit.
+    layer_digest=$(python3 -c "import json; print(json.load(open('$manifest_path'))['layers'][0]['digest'])")
+    layer_ref="ostree/container/blob/$(echo $layer_digest | sed 's/:/_3A_/')"
+    commit_csum=$(ostree --repo=${BOOTC_SYSROOT_DIR}/ostree/repo rev-parse ${BOOTC_OSTREE_REF})
+    ostree --repo=${BOOTC_SYSROOT_DIR}/ostree/repo refs --create=$layer_ref $commit_csum
     kargs=""
     for karg in root=LABEL=${BOOTC_ROOT_LABEL} ${BOOTC_KERNEL_ARGS}; do
         kargs="$kargs --karg-append=$karg"
@@ -121,5 +145,6 @@ EOF
 do_bootc_sysroot[depends] += "ostree-native:do_populate_sysroot grub-efi:do_deploy virtual/fakeroot-native:do_populate_sysroot"
 do_bootc_sysroot[vardepsexclude] += "DATETIME"
 do_bootc_sysroot[cleandirs] = "${BOOTC_SYSROOT_DIR} ${BOOTC_ESP_DIR} ${BOOTC_OSTREE_TREE} ${BOOTC_OSTREE_REPO}"
-# after do_image so the rootfs has been through bootc_prepare_rootfs
-addtask bootc_sysroot after do_image before do_image_wic
+# after do_image so the rootfs has been through bootc_prepare_rootfs, and
+# after do_image_oci for the manifest metadata
+addtask bootc_sysroot after do_image do_image_oci before do_image_wic
