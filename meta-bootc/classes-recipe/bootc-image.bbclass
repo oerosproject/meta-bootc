@@ -66,6 +66,15 @@ bootc_prepare_rootfs() {
     fi
     install -m 0644 "$initrd" ${IMAGE_ROOTFS}/usr/lib/modules/$kver/initramfs.img
 
+    # Device trees (kernel-devicetree installs them flat in /boot) move to
+    # the ostree kernel layout; ostree deploys the directory into the
+    # bootcsum dir and records an fdtdir BLS entry.
+    for d in ${IMAGE_ROOTFS}/boot/*.dtb ${IMAGE_ROOTFS}/boot/*.dtbo; do
+        [ -f "$d" ] || continue
+        install -d ${IMAGE_ROOTFS}/usr/lib/modules/$kver/dtb
+        mv "$d" ${IMAGE_ROOTFS}/usr/lib/modules/$kver/dtb/
+    done
+
     # /boot is a mountpoint on the running system; its content lives in the
     # ostree repository and on the boot/ESP partitions.
     rm -rf ${IMAGE_ROOTFS}/boot

@@ -1,0 +1,16 @@
+# Disk layout for bootc/ostree Raspberry Pi systems.
+#
+# Partition 1: RPi firmware FAT partition doubling as the ESP: firmware
+#              blobs + config.txt + DTBs/overlays + U-Boot (EFI mode) +
+#              grub-efi with a stub grub.cfg chaining to the
+#              ostree-generated configuration on the root partition.
+# Partition 2: physical sysroot (ostree repo, deployments, stateroots, /boot)
+#
+# The RPi boot ROM reads the FAT partition from the MBR: gpt-hybrid keeps
+# GPT primary (so grub still sees gpt2) and mirrors the --mbr partition
+# into a hybrid MBR for the firmware.
+
+part /boot/efi --source rootfs --rootfs-dir=${BOOTC_ESP_DIR} --fstype=vfat --label esp --part-type C12A7328-F81F-11D2-BA4B-00A0C93EC93B --align 1024 --fixed-size 128M --mbr
+part / --source rootfs --rootfs-dir=${BOOTC_SYSROOT_DIR} --fstype=ext4 --label ${BOOTC_ROOT_LABEL} --part-type 0FC63DAF-8483-4772-8E79-3D69D8477DE4 --align 1024 --extra-space 512M
+
+bootloader --ptable gpt-hybrid --timeout=1

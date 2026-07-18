@@ -28,12 +28,19 @@ require conf/image-uefi.conf
 WKS_FILE = "bootc-efi.wks.in"
 IMAGE_FSTYPES += "wic wic.qcow2"
 
+# Raspberry Pi: the firmware FAT partition doubles as the ESP, and the boot
+# ROM reads the partition table from the MBR (gpt-hybrid layout)
+WKS_FILE:rpi = "bootc-efi-rpi.wks.in"
+IMAGE_FSTYPES:remove:rpi = "tar.bz2 ext3 wic.bz2 wic.qcow2"
+
 # Filesystem label of the root partition, referred to by the root= karg
 BOOTC_ROOT_LABEL ?= "otaroot"
 
 # Additional kernel arguments baked into the boot loader entries.
 # The last console= owns /dev/console (userspace output); keep serial last.
 BOOTC_KERNEL_ARGS ?= "rw rootwait console=tty0 console=ttyS0,115200"
+# RPi5: ttyAMA10 is the dedicated 3-pin debug UART
+BOOTC_KERNEL_ARGS:raspberrypi5 ?= "rw rootwait console=tty0 console=ttyAMA10,115200"
 
 # GRUB root for the partition holding /boot; the ESP is gpt1 and the
 # root partition gpt2 in bootc-efi.wks.in
@@ -133,16 +140,48 @@ configfile /boot/loader/grub.cfg
 EOF
 
     # 6. ESP: grub-efi plus a stub config chaining to the generated one
+    bootc_populate_esp
+}
+
+# The stub sets the static grub root first and then lets search correct it
+# by filesystem label, so firmware-dependent disk naming (notably U-Boot
+# EFI) cannot break the chain. search --label needs the search_label module
+# (added to GRUB_BUILDIN by the meta-bootc grub-efi bbappend).
+bootc_populate_esp() {
     mkdir -p ${BOOTC_ESP_DIR}${EFIDIR}
     install -m 0644 ${DEPLOY_DIR_IMAGE}/grub-efi-${EFI_BOOT_IMAGE} \
         ${BOOTC_ESP_DIR}${EFIDIR}/${EFI_BOOT_IMAGE}
     cat > ${BOOTC_ESP_DIR}${EFIDIR}/grub.cfg <<EOF
 set timeout=1
 set root=${BOOTC_GRUB_BOOT_ROOT}
+search --no-floppy --set=root --label ${BOOTC_ROOT_LABEL}
 configfile /boot/loader/grub.cfg
 EOF
 }
+
+# Raspberry Pi: the ESP is also the firmware partition the boot ROM reads.
+# Firmware config + blobs, the board DTBs/overlays (firmware layout, so the
+# firmware can load and fix up the right one), and U-Boot in EFI mode as
+# the firmware "kernel". Deliberately no boot.scr: without it U-Boot's
+# standard boot flow falls through to the EFI path and loads
+# ${EFIDIR}/${EFI_BOOT_IMAGE}.
+bootc_populate_esp:append:rpi() {
+    cp -r ${DEPLOY_DIR_IMAGE}/${BOOTFILES_DIR_NAME}/* ${BOOTC_ESP_DIR}/
+    for dtbf in ${KERNEL_DEVICETREE}; do
+        dtb=$(basename "$dtbf")
+        case "$dtb" in
+        *.dtbo|overlay_map.dtb|hat_map.dtb)
+            install -D -m 0644 ${DEPLOY_DIR_IMAGE}/$dtb ${BOOTC_ESP_DIR}/overlays/$dtb
+            ;;
+        *.dtb)
+            install -m 0644 ${DEPLOY_DIR_IMAGE}/$dtb ${BOOTC_ESP_DIR}/$dtb
+            ;;
+        esac
+    done
+    install -m 0644 ${DEPLOY_DIR_IMAGE}/u-boot.bin ${BOOTC_ESP_DIR}/${SDIMG_KERNELIMAGE}
+}
 do_bootc_sysroot[depends] += "ostree-native:do_populate_sysroot grub-efi:do_deploy virtual/fakeroot-native:do_populate_sysroot"
+do_bootc_sysroot[depends] += "${@'rpi-bootfiles:do_deploy u-boot:do_deploy virtual/kernel:do_deploy' if 'rpi' in (d.getVar('MACHINEOVERRIDES') or '').split(':') else ''}"
 do_bootc_sysroot[vardepsexclude] += "DATETIME"
 do_bootc_sysroot[cleandirs] = "${BOOTC_SYSROOT_DIR} ${BOOTC_ESP_DIR} ${BOOTC_OSTREE_TREE} ${BOOTC_OSTREE_REPO}"
 # after do_image so the rootfs has been through bootc_prepare_rootfs, and

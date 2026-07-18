@@ -363,6 +363,36 @@ Claude-facing operational instructions for running this loop live in
   oe-core's built-in machine fragment mechanism (no meta-bootc fragment
   needed). `bitbake bootc` for cortexa76 completed with zero warnings;
   kernel is linux-raspberrypi 6.18.
+- **M8 (2026-07-18), build side**: `bootc_populate_esp()` factored out of
+  `bootc-disk-image.bbclass` with an `:rpi` append that layers the RPi
+  firmware bootfiles, board DTBs/overlays (firmware layout, so the GPU
+  fixes up the right one), and `u-boot.bin` as `kernel_2712.img` onto the
+  ESP; deliberately no `boot.scr`, so U-Boot's standard boot order falls
+  through to the EFI path and loads `EFI/BOOT/bootaa64.efi`. New
+  `bootc-efi-rpi.wks.in`: 128M `--mbr` firmware/ESP + otaroot on
+  `gpt-hybrid` (R8) — confirmed by `sfdisk -d` (GPT, `hd0,gpt2` intact)
+  and `fdisk -t dos` (hybrid MBR the boot ROM reads) on the built .wic.
+  R7 addressed defensively: the grub stub keeps the static
+  `set root=(hd0,gpt2)` and adds `search --no-floppy --set=root --label
+  otaroot` (needs `search_label` in `GRUB_BUILDIN`, added via a
+  `grub-efi_%.bbappend`) so disk-naming differences under U-Boot EFI
+  self-correct; not yet exercised against real U-Boot EFI naming.
+  DTBs move from kernel-devicetree's flat `/boot` install to
+  `/usr/lib/modules/<kver>/dtb/` in `bootc-image.bbclass`; confirmed
+  ostree (2026.1 source) deploys that directory verbatim and emits an
+  `fdtdir` BLS keyword (R10) rather than a single `devicetree` entry —
+  seen in the built image's `ostree-1.conf` and generated `grub.cfg`.
+  `BOOTC_KERNEL_ARGS:raspberrypi5` sets `console=ttyAMA10,115200`,
+  confirmed in both. `RPI_USE_U_BOOT:rpi = "1"` set globally in
+  `bootc/base`. Build succeeded with zero warnings; static image
+  inspection (sfdisk/fdisk/mdir/debugfs) confirms partition table, ESP
+  contents, BLS entry, and deployed dtb/ directory all match the design.
+  qemux86-64 regression (rebuild + full OEQA testimage) stayed green
+  after the shared grub-stub change. **Not yet closed**: M8's acceptance
+  requires booting to login on the physical board over serial — that
+  still needs the manual SD flash and is pending hardware access.
+  needed). `bitbake bootc` for cortexa76 completed with zero warnings;
+  kernel is linux-raspberrypi 6.18.
 
 ## 10. Open questions (non-blocking, defaults chosen)
 
