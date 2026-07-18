@@ -42,16 +42,25 @@ Artifacts land in `tmp/deploy/images/qemux86-64/`:
 
 | Artifact | Purpose |
 |---|---|
-| `bootc-image-base-qemux86-64.rootfs-oci` (+ `.oci-image.tar`) | bootc-compatible OCI image; push with skopeo, pull with `bootc switch`/`upgrade` |
+| `bootc-image-base-latest-oci` (dir) / `bootc-image-base-latest-oci.tar` | bootc-compatible OCI image; push with skopeo, pull with `bootc switch`/`upgrade` |
 | `bootc-image-base-qemux86-64.rootfs.wic` (+ `.wic.qcow2`) | bootable UEFI disk image (ESP + ostree sysroot) |
+
+Push the OCI image to a registry with:
+
+```sh
+skopeo copy oci:tmp/deploy/images/qemux86-64/bootc-image-base-latest-oci:latest \
+    docker://registry.example.com/bootc-image-base:latest
+```
 
 ## Running in QEMU
 
 ```sh
-runqemu bootc-image-base wic ovmf nographic
+runqemu bootc-image-base wic ovmf nographic slirp
 # or
-../meta-bootc/scripts/run-bootc-qemu.sh bootc-image-base
+../meta-bootc/scripts/run-bootc-qemu.sh bootc-image-base slirp
 ```
+
+(`slirp` avoids needing root for tap networking.)
 
 ## Automated tests
 

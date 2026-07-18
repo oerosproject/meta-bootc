@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Approved; implementation in progress (see §9 implementation notes)
+**Status:** Implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
