@@ -41,6 +41,8 @@ BOOTC_ROOT_LABEL ?= "otaroot"
 BOOTC_KERNEL_ARGS ?= "rw rootwait console=tty0 console=ttyS0,115200"
 # RPi5: ttyAMA10 is the dedicated 3-pin debug UART
 BOOTC_KERNEL_ARGS:raspberrypi5 ?= "rw rootwait console=tty0 console=ttyAMA10,115200"
+# RPi4B: console lives on the mini-UART (ttyS0), matching SERIAL_CONSOLES
+BOOTC_KERNEL_ARGS:raspberrypi4-64 ?= "rw rootwait console=tty0 console=ttyS0,115200"
 
 # GRUB root for the partition holding /boot; the ESP is gpt1 and the
 # root partition gpt2 in bootc-efi.wks.in

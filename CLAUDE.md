@@ -10,7 +10,7 @@ bitbake-setup based (bootstrap clone in `./bitbake/`, **not** pip — the pypi
 package is outdated). Setups live under `build/`:
 
 ```sh
-source build/bootc-qemux86-64/build/init-build-env     # or bootc-raspberrypi5
+source build/bootc-qemux86-64/build/init-build-env     # or bootc-raspberrypi5, bootc-raspberrypi4-64
 bitbake bootc-image-base                # OCI + wic artifacts
 bitbake bootc-image-base -c testimage   # boot in QEMU (OVMF+slirp) and run tests
 ```
@@ -27,16 +27,21 @@ Long builds: run bitbake in the background and watch the log; disk is tight
 (`rm_work` is enabled) — check `df -h /` before large builds and prefer
 sharing `downloads/` and sstate between setups.
 
-## Raspberry Pi 5 hardware test loop (Phase 2, SPEC §9)
+## Raspberry Pi hardware test loop (RPi5 / RPi4B, SPEC §9)
 
-Host-specific lab settings come from `rpi5-lab.conf` at the repo root
-(git-ignored; create from the template in SPEC §9 if missing): `PI_HOST`,
-`REGISTRY`, `SERIAL_DEV`, `POWER_OFF_CMD`, `POWER_ON_CMD`.
+Host-specific lab settings come from `rpi-lab.conf` at the repo root
+(git-ignored; create from the template in SPEC §9 if missing): a shared
+`REGISTRY`, plus per-board `RPI5_HOST`/`RPI4_HOST`,
+`RPI5_SERIAL_DEV`/`RPI4_SERIAL_DEV`, `RPI5_POWER_OFF_CMD`/`RPI4_POWER_OFF_CMD`,
+`RPI5_POWER_ON_CMD`/`RPI4_POWER_ON_CMD`. Pick the prefix matching whichever
+setup you sourced (`bootc-raspberrypi5` → `RPI5_*`, `bootc-raspberrypi4-64`
+→ `RPI4_*`) and resolve it to the generic `$PI_HOST`/`$SERIAL_DEV`/
+`$POWER_OFF_CMD`/`$POWER_ON_CMD` names used below.
 
 ### Iteration loop (OS-content changes — the normal case)
 
-1. Build: `bitbake bootc-image-base` in the raspberrypi5 setup
-   (background task; wait for completion).
+1. Build: `bitbake bootc-image-base` in the matching setup (raspberrypi5
+   or raspberrypi4-64; background task, wait for completion).
 2. Push: `scripts/bootc-push.sh` (skopeo → `$REGISTRY`, tls-verify off).
 3. Start serial capture BEFORE touching the board and keep it running:
    `socat $SERIAL_DEV,b115200,raw - >> scratch/serial.log` as a background

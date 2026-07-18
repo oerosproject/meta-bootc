@@ -323,20 +323,32 @@ host**.
 
 ### Automated test loop (design)
 
-One lab-config file (`rpi5-lab.conf`, git-ignored, host-specific) feeds every
-script:
+One lab-config file (`rpi-lab.conf`, git-ignored, host-specific) feeds every
+script. It covers both boards that can sit in the rig — RPi5 and RPi4B —
+with a shared registry and per-board settings under an `RPI5_`/`RPI4_`
+prefix; scripts select the prefix matching the `MACHINE` they were built
+for:
 
 ```sh
-PI_HOST=<ip-or-name>          # ssh target (root)
-REGISTRY=<build-host-ip>:5000 # plain-HTTP dev registry
-SERIAL_DEV=/dev/ttyUSB0       # RPi5 debug UART
-POWER_OFF_CMD='...'           # e.g. curl to smart plug / PDU outlet off
-POWER_ON_CMD='...'
+REGISTRY=<build-host-ip>:5000       # plain-HTTP dev registry, shared
+
+RPI5_HOST=<ip-or-name>              # ssh target (root)
+RPI5_SERIAL_DEV=/dev/ttyUSB0        # RPi5 debug UART
+RPI5_POWER_OFF_CMD='...'            # e.g. curl to smart plug / PDU outlet off
+RPI5_POWER_ON_CMD='...'
+
+RPI4_HOST=<ip-or-name>
+RPI4_SERIAL_DEV=/dev/ttyUSB1
+RPI4_POWER_OFF_CMD='...'
+RPI4_POWER_ON_CMD='...'
 ```
 
-Loop stages (all driven from the build host):
+Loop stages (all driven from the build host; `$PI_HOST`/`$SERIAL_DEV`/
+`$POWER_OFF_CMD`/`$POWER_ON_CMD` below stand for whichever board's
+prefixed variables are in play):
 
-1. **Build** — `bitbake bootc-image-base` (MACHINE=raspberrypi5 setup).
+1. **Build** — `bitbake bootc-image-base` (raspberrypi5 or
+   raspberrypi4-64 setup).
 2. **Push** — `bootc-push.sh`: `skopeo copy oci:<deploy>/bootc-image-base-latest-oci:latest docker://$REGISTRY/bootc-image-base:latest --dest-tls-verify=false`.
 3. **Stage** — `ssh root@$PI_HOST bootc upgrade` (image reference already
    points at the registry, so this pulls and stages the new deployment).
@@ -391,8 +403,26 @@ Claude-facing operational instructions for running this loop live in
   after the shared grub-stub change. **Not yet closed**: M8's acceptance
   requires booting to login on the physical board over serial — that
   still needs the manual SD flash and is pending hardware access.
-  needed). `bitbake bootc` for cortexa76 completed with zero warnings;
-  kernel is linux-raspberrypi 6.18.
+
+### Additional machine: Raspberry Pi 4B (2026-07-18)
+
+Not part of the M7–M12 milestone sequence (which targets RPi5 hardware
+specifically), but added as a second supported board since M7/M8's
+groundwork — the `:rpi` overrides driven by `SOC_FAMILY = "rpi"` in
+meta-raspberrypi's `rpi-base.inc` — already generalizes to it with no
+bbclass logic changes. `machine/raspberrypi4-64` (cortexa72, 64-bit) added
+to `bootc-wrynose.conf.json`; the 32-bit `raspberrypi4` variant was
+skipped deliberately (older kernel pin, multiconfig build requirement,
+weaker fit for the rust/ostree toolchain this project already depends on
+everywhere else). Only new machine-specific setting needed:
+`BOOTC_KERNEL_ARGS:raspberrypi4-64` uses `console=ttyS0,115200` (RPi4B's
+mini-UART, vs RPi5's dedicated `ttyAMA10`). `bitbake bootc-image-base`
+for raspberrypi4-64 succeeded with zero warnings; static inspection
+confirmed the hybrid GPT/MBR table, `kernel8.img` (SDIMG_KERNELIMAGE)
+plus bcm2711 DTBs/overlays on the ESP, no `boot.scr`, and the BLS entry
+carrying the right console karg and `fdtdir`. Like M8, physical boot is
+unverified — no RPi4B lab config or hardware access yet; the two-board
+lab config template (below) anticipates it.
 
 ## 10. Open questions (non-blocking, defaults chosen)
 

@@ -69,7 +69,8 @@
                         { "name": "machine/qemux86-64", "description": "x86-64 system on QEMU (reference, tested)" },
                         { "name": "machine/qemuarm64", "description": "ARMv8 system on QEMU (best effort)" },
                         { "name": "machine/qemuriscv64", "description": "RISC-V system on QEMU (best effort)" },
-                        { "name": "machine/raspberrypi5", "description": "Raspberry Pi 5 hardware (Phase 2)" }
+                        { "name": "machine/raspberrypi5", "description": "Raspberry Pi 5 hardware (Phase 2)" },
+                        { "name": "machine/raspberrypi4-64", "description": "Raspberry Pi 4B hardware (64-bit)" }
                     ]
                 }
             }
