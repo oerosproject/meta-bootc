@@ -1,0 +1,83 @@
+# yocto-bootc — working notes for Claude
+
+bootc (bootable containers) support for Yocto **wrynose**. `SPEC.md` is the
+source of truth: consult it before structural changes, and record any design
+deltas in its implementation-notes section.
+
+## Build environment
+
+bitbake-setup based (bootstrap clone in `./bitbake/`, **not** pip — the pypi
+package is outdated). Setups live under `build/`:
+
+```sh
+source build/bootc-qemux86-64/build/init-build-env     # or bootc-raspberrypi5
+bitbake bootc-image-base                # OCI + wic artifacts
+bitbake bootc-image-base -c testimage   # boot in QEMU (OVMF+slirp) and run tests
+```
+
+Create a new machine setup with:
+
+```sh
+./bitbake/bin/bitbake-setup \
+  --setting default top-dir-prefix $PWD --setting default top-dir-name build \
+  init --non-interactive ./bootc-wrynose.conf.json bootc machine/<machine>
+```
+
+Long builds: run bitbake in the background and watch the log; disk is tight
+(`rm_work` is enabled) — check `df -h /` before large builds and prefer
+sharing `downloads/` and sstate between setups.
+
+## Raspberry Pi 5 hardware test loop (Phase 2, SPEC §9)
+
+Host-specific lab settings come from `rpi5-lab.conf` at the repo root
+(git-ignored; create from the template in SPEC §9 if missing): `PI_HOST`,
+`REGISTRY`, `SERIAL_DEV`, `POWER_OFF_CMD`, `POWER_ON_CMD`.
+
+### Iteration loop (OS-content changes — the normal case)
+
+1. Build: `bitbake bootc-image-base` in the raspberrypi5 setup
+   (background task; wait for completion).
+2. Push: `scripts/bootc-push.sh` (skopeo → `$REGISTRY`, tls-verify off).
+3. Start serial capture BEFORE touching the board and keep it running:
+   `socat $SERIAL_DEV,b115200,raw - >> scratch/serial.log` as a background
+   task, with a Monitor on the log filtering
+   `login:|Kernel panic|ostree|bootc|FAILED|emergency`.
+4. Stage + reboot: `ssh root@$PI_HOST 'bootc upgrade && systemctl reboot'`.
+5. Wait for ssh (poll in a background until-loop, ~180s budget). If it never
+   returns: power-cycle via `$POWER_OFF_CMD` / `$POWER_ON_CMD`, then check
+   which deployment the board is on (`bootc status`) before concluding
+   anything — coming back on the old deployment means the new image failed,
+   not the loop.
+6. Verify: `ssh root@$PI_HOST bootc status --format json` — the booted
+   image digest must equal the digest that was pushed. Then run the full
+   gate: `bitbake bootc-image-base -c testimage` with the hardware-testing
+   fragment (simpleremote).
+7. On failure: save `scratch/serial.log` and the testimage log next to your
+   analysis; restore the board with `ssh root@$PI_HOST bootc rollback &&
+   systemctl reboot` (over serial if ssh is dead) before iterating.
+
+### Rules for the loop
+
+- Never leave the board powered off or mid-flash at the end of a turn.
+- Full disk reflashes are **manual** (no SD mux): if a change touches the
+  partition layout, U-Boot, firmware files, or the ESP, stop and ask the
+  user to reflash instead of looping — `bootc upgrade` only updates OS
+  content.
+- Don't run two loop iterations concurrently; the registry tag `latest` is
+  the coordination point.
+- Serial log is the ground truth for boot failures; ssh silence alone is
+  ambiguous.
+
+## Gotchas already learned (details in SPEC §8)
+
+- pseudo is allowlist-based (`PSEUDO_INCLUDE_PATHS`); copy trees with tar
+  pipes under pseudo, not `cp -a`.
+- wks files live in `files/wic/`; sfdisk wants full GPT type GUIDs.
+- ostree's grub2 backend writes `boot/loader.N/grub.cfg`; the ESP stub
+  chains to `/boot/loader/grub.cfg`.
+- The deployed commit must carry `ostree.manifest*` +
+  `ostree.container.image-config` metadata and a
+  `ostree/container/blob/<digest>` layer ref or `bootc status` fails.
+- Commits: author Rob Woolley <rob.woolley@windriver.com>, with
+  `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` and
+  `Signed-off-by: Rob Woolley <rob.woolley@windriver.com>`.

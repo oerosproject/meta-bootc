@@ -282,7 +282,79 @@ Decisions made while implementing, kept here so the spec stays authoritative:
 - **wic 0.3.0 uses sfdisk**: GPT partition types must be full GUIDs
   (`EF00`-style sgdisk shorthand fails).
 
-## 9. Open questions (non-blocking, defaults chosen)
+## 9. Phase 2: Raspberry Pi 5 (planned)
+
+Decisions (2026-07-17): boot via **U-Boot in EFI mode loading grub-efi**
+(reuses the whole existing grub → `/boot/loader/grub.cfg` → ostree chain);
+HIL rig is **Ethernet+ssh, USB serial console, remote power control** (no SD
+mux — full reflashes stay manual); tests run through **oeqa
+`simpleremote`**; updates flow through a **local OCI registry on the build
+host**.
+
+### Milestones
+
+| # | Milestone | Acceptance |
+|---|---|---|
+| M7 | RPi5 build environment | meta-raspberrypi (wrynose) added to `bootc-wrynose.conf.json` and the machine fragment choices; `bitbake-setup init ... bootc machine/raspberrypi5` produces a parsing setup; `bitbake bootc` succeeds for cortexa76 |
+| M8 | U-Boot EFI boot chain + RPi5 disk layout | `RPI_USE_U_BOOT=1`; wic layout with partition 1 = RPi firmware FAT (firmware + config.txt + u-boot + `EFI/BOOT/bootaa64.efi` + grub stub, doubling as ESP) and partition 2 = ostree sysroot; DTBs staged per ostree convention (`/usr/lib/modules/<kver>/dtb/`) and referenced from BLS entries; `BOOTC_KERNEL_ARGS` machine override for `console=ttyAMA10`. Image boots to login on the physical board (manual flash, verified over serial) |
+| M9 | Registry + upgrade path | Local registry container on the build host; `scripts/bootc-push.sh` pushes the OCI artifact; a dev fragment configures the target's `registries.conf` for the insecure LAN registry; on the Pi `bootc upgrade` stages the new image and reboot lands on it; `bootc rollback` returns to the previous deployment |
+| M10 | Hardware testimage | `bootc/hardware-testing` fragment: `TEST_TARGET = "simpleremote"`, `TEST_TARGET_IP`/`TEST_SERVER_IP`; the existing bootc OEQA suite passes against the physical Pi |
+| M11 | Automated HIL loop | `scripts/rpi5-deploy-test.sh` runs build → push → upgrade → reboot → wait-for-ssh → testimage → verdict unattended, with serial capture and a configurable power-cycle hook for hang recovery; loop instructions for Claude land in `CLAUDE.md` |
+| M12 | Docs & close-out | README/SPEC updated; a trivial change (e.g. os-release edit) demonstrated end-to-end through the loop without human intervention |
+
+### Phase-2 risks
+
+- **R6 — grub-efi under U-Boot EFI on bcm2712.** The RPi5 U-Boot EFI
+  implementation is younger than x86 UEFI. Fallbacks: systemd-boot as the
+  EFI payload, or ostree's native u-boot backend (`sysroot.bootloader=uboot`).
+- **R7 — grub disk naming.** `(hd0,gpt2)` naming under U-Boot EFI may
+  differ; mitigation: probe with `search --label` (grub-efi arm64 module
+  set permitting) or set root by partition UUID.
+- **R8 — RPi firmware partition-table expectations.** The RPi boot ROM
+  reads the FAT firmware partition from MBR; wic's `gpt-hybrid` ptable
+  covers this if plain GPT fails.
+- **R9 — Disk budget.** A second MACHINE (aarch64) roughly doubles tmp/;
+  keep `rm_work`, shared sstate/downloads, and delete the qemux86-64 tmp
+  dir if the disk runs short.
+- **R10 — DTB flow.** U-Boot's EFI implementation normally hands its own
+  DTB to the OS via EFI configuration table, which may make BLS
+  `devicetree` entries unnecessary (or conflicting); resolve empirically on
+  hardware, document the result.
+
+### Automated test loop (design)
+
+One lab-config file (`rpi5-lab.conf`, git-ignored, host-specific) feeds every
+script:
+
+```sh
+PI_HOST=<ip-or-name>          # ssh target (root)
+REGISTRY=<build-host-ip>:5000 # plain-HTTP dev registry
+SERIAL_DEV=/dev/ttyUSB0       # RPi5 debug UART
+POWER_OFF_CMD='...'           # e.g. curl to smart plug / PDU outlet off
+POWER_ON_CMD='...'
+```
+
+Loop stages (all driven from the build host):
+
+1. **Build** — `bitbake bootc-image-base` (MACHINE=raspberrypi5 setup).
+2. **Push** — `bootc-push.sh`: `skopeo copy oci:<deploy>/bootc-image-base-latest-oci:latest docker://$REGISTRY/bootc-image-base:latest --dest-tls-verify=false`.
+3. **Stage** — `ssh root@$PI_HOST bootc upgrade` (image reference already
+   points at the registry, so this pulls and stages the new deployment).
+4. **Reboot** — `ssh root@$PI_HOST systemctl reboot`; serial log captured
+   continuously (`socat $SERIAL_DEV,b115200,raw - >> serial.log`).
+5. **Wait** — poll ssh until reachable; on timeout, `$POWER_OFF_CMD`/`$POWER_ON_CMD`
+   power-cycle; if the board comes back on the old deployment, treat as
+   regression (bootc kept the rollback deployment).
+6. **Test** — `bitbake bootc-image-base -c testimage` with the
+   hardware-testing fragment (simpleremote), or the quick in-script checks
+   (`bootc status --format json` booted digest == pushed digest).
+7. **Verdict** — pass: iterate; fail: collect `serial.log` + testimage logs,
+   `bootc rollback` over ssh (or serial if ssh is down) to restore the board.
+
+Claude-facing operational instructions for running this loop live in
+`CLAUDE.md` at the repository root.
+
+## 10. Open questions (non-blocking, defaults chosen)
 
 1. **DISTRO**: nodistro with config fragments (default) vs a tiny `bootc-os`
    distro conf in the layer. Default: fragments, to stay closest to the

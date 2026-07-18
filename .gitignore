@@ -4,3 +4,5 @@
 /build/
 __pycache__/
 *.pyc
+# host-specific lab configuration
+/rpi5-lab.conf
