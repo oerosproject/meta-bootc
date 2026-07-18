@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7 met. Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7 and M8 met (M8 hardware-verified 2026-07-18). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -304,22 +304,24 @@ host**.
 
 ### Phase-2 risks
 
-- **R6 — grub-efi under U-Boot EFI on bcm2712.** The RPi5 U-Boot EFI
-  implementation is younger than x86 UEFI. Fallbacks: systemd-boot as the
-  EFI payload, or ostree's native u-boot backend (`sysroot.bootloader=uboot`).
-- **R7 — grub disk naming.** `(hd0,gpt2)` naming under U-Boot EFI may
-  differ; mitigation: probe with `search --label` (grub-efi arm64 module
-  set permitting) or set root by partition UUID.
+- **R6 — grub-efi under U-Boot EFI on bcm2712.** ~~The RPi5 U-Boot EFI
+  implementation is younger than x86 UEFI.~~ **Resolved (2026-07-18):**
+  boots cleanly on hardware; no fallback needed.
+- **R7 — grub disk naming.** ~~`(hd0,gpt2)` naming under U-Boot EFI may
+  differ.~~ **Not triggered (2026-07-18):** `(hd0,gpt2)` was correct as-is
+  on the RPi5 board tested; the `search --label` fallback added as
+  defense-in-depth remains unexercised.
 - **R8 — RPi firmware partition-table expectations.** The RPi boot ROM
   reads the FAT firmware partition from MBR; wic's `gpt-hybrid` ptable
   covers this if plain GPT fails.
 - **R9 — Disk budget.** A second MACHINE (aarch64) roughly doubles tmp/;
   keep `rm_work`, shared sstate/downloads, and delete the qemux86-64 tmp
   dir if the disk runs short.
-- **R10 — DTB flow.** U-Boot's EFI implementation normally hands its own
-  DTB to the OS via EFI configuration table, which may make BLS
-  `devicetree` entries unnecessary (or conflicting); resolve empirically on
-  hardware, document the result.
+- **R10 — DTB flow.** ~~U-Boot's EFI implementation normally hands its
+  own DTB to the OS via EFI configuration table, which may make BLS
+  `devicetree` entries unnecessary (or conflicting).~~ **Resolved
+  (2026-07-18):** the `fdtdir` BLS entry boots fine on hardware; no
+  conflict observed with whatever U-Boot does with the DTB internally.
 
 ### Automated test loop (design)
 
@@ -400,9 +402,27 @@ Claude-facing operational instructions for running this loop live in
   inspection (sfdisk/fdisk/mdir/debugfs) confirms partition table, ESP
   contents, BLS entry, and deployed dtb/ directory all match the design.
   qemux86-64 regression (rebuild + full OEQA testimage) stayed green
-  after the shared grub-stub change. **Not yet closed**: M8's acceptance
-  requires booting to login on the physical board over serial — that
-  still needs the manual SD flash and is pending hardware access.
+  after the shared grub-stub change.
+  **Hardware-verified (2026-07-18)**: manually flashed to SD and booted
+  on a physical RPi5. `bootc status` confirms the deployment: `Booted
+  image: localhost:5000/bootc-image-base:latest`, correct `arm64` arch,
+  valid digest. The kernel's `EXT4-fs (mmcblk0p2): re-mounted ...` line
+  in the boot log confirms the otaroot partition (gpt2/mmcblk0p2)
+  mounted as designed. This exercises the full chain end to end for the
+  first time on real hardware — U-Boot EFI → grub-efi → BLS → ostree
+  deploy — closing R6 (grub-efi under U-Boot EFI works) and R10 (fdtdir
+  handoff doesn't conflict with anything U-Boot does with the DTB). R7
+  (disk naming) wasn't distinguishing here since `(hd0,gpt2)` is correct
+  on this board; the `search --label` fallback remains unexercised.
+  **M8 closed.**
+  Follow-up for M9: the booted `container-image-reference` is
+  `localhost:5000/...`, baked in from `bootc/base`'s
+  `BOOTC_IMAGE_REFERENCE` default — on the *board* `localhost` resolves
+  to itself, not the build host, so `bootc upgrade` won't reach the LAN
+  registry as-is. Fixable with `bootc switch <build-host>:5000/...`
+  after M9 stands up the registry (an origin update, not a reflash), or
+  by setting `BOOTC_IMAGE_REFERENCE` to the real registry address before
+  the next flash.
 
 ### Additional machine: Raspberry Pi 4B (2026-07-18)
 
