@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7 met. Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -282,7 +282,7 @@ Decisions made while implementing, kept here so the spec stays authoritative:
 - **wic 0.3.0 uses sfdisk**: GPT partition types must be full GUIDs
   (`EF00`-style sgdisk shorthand fails).
 
-## 9. Phase 2: Raspberry Pi 5 (planned)
+## 9. Phase 2: Raspberry Pi 5 (in progress)
 
 Decisions (2026-07-17): boot via **U-Boot in EFI mode loading grub-efi**
 (reuses the whole existing grub → `/boot/loader/grub.cfg` → ostree chain);
@@ -353,6 +353,16 @@ Loop stages (all driven from the build host):
 
 Claude-facing operational instructions for running this loop live in
 `CLAUDE.md` at the repository root.
+
+### Phase-2 implementation notes
+
+- **M7 (2026-07-18)**: meta-raspberrypi (wrynose) added to the config's
+  global `bb-layers` — it applies to every setup, not just raspberrypi5,
+  since bitbake-setup has no per-machine layer lists; it parses cleanly
+  alongside the qemu machines. `machine/raspberrypi5` resolves through
+  oe-core's built-in machine fragment mechanism (no meta-bootc fragment
+  needed). `bitbake bootc` for cortexa76 completed with zero warnings;
+  kernel is linux-raspberrypi 6.18.
 
 ## 10. Open questions (non-blocking, defaults chosen)
 
