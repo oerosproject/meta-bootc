@@ -60,7 +60,8 @@
             "oe-fragments": [
                 "bootc/base",
                 "bootc/testing",
-                "bootc/rm-work"
+                "bootc/rm-work",
+                "bootc/sysext"
             ],
             "oe-fragments-one-of": {
                 "machine": {

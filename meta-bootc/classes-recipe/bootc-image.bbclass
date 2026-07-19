@@ -28,11 +28,21 @@ BOOTC_INITRAMFS_IMAGE ?= "bootc-initramfs"
 
 do_image[depends] += "${BOOTC_INITRAMFS_IMAGE}:do_image_complete"
 
+# Space-separated bootc-sysext-image recipe names to bake into this
+# image's /etc/extensions/ (see bootc-sysext-image.bbclass). /etc, not
+# /var/lib/extensions: ostree's three-way /etc merge means baked-in
+# extension content actually updates on 'bootc upgrade', where content
+# seeded under /var only lands once, on a from-scratch deployment (see
+# the tmpfiles 'C' directive handling below).
+BOOTC_SYSEXT_IMAGES ?= ""
+
+do_image[depends] += "${@' '.join('%s:do_image_complete' % n for n in (d.getVar('BOOTC_SYSEXT_IMAGES') or '').split())}"
+
 # Run after do_rootfs has completely finished (package manager cleanup,
 # manifests) and before any image type is generated: package-manager state
 # must still be in /var during do_rootfs, but every artifact must see the
 # bootc layout.
-IMAGE_PREPROCESS_COMMAND += "bootc_prepare_rootfs;"
+IMAGE_PREPROCESS_COMMAND += "bootc_prepare_rootfs; bootc_bake_sysext_images;"
 
 bootc_prepare_rootfs() {
     # Exactly one kernel version must be installed
@@ -114,6 +124,18 @@ EOF
             echo "C /var/$name - - - - -" >> $tmpfiles
         done
     fi
+}
+
+bootc_bake_sysext_images() {
+    for name in ${BOOTC_SYSEXT_IMAGES}; do
+        tarball=${DEPLOY_DIR_IMAGE}/$name-${MACHINE}.rootfs.tar
+        if [ ! -e "$tarball" ]; then
+            bbfatal "bootc: sysext tarball $tarball not found for BOOTC_SYSEXT_IMAGES entry '$name'"
+        fi
+        extdir=${IMAGE_ROOTFS}/etc/extensions/$name
+        install -d "$extdir"
+        tar -C "$extdir" -xf "$tarball"
+    done
 }
 
 # Invoked via IMAGE_PREPROCESS_COMMAND by the bootc/dev-registry fragment

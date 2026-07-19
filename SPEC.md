@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Phase 3 (§10, systemd-sysext support) **complete** and hardware-verified (2026-07-19). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B, a runtime-independent sysext update path (deferred by design, see §10).
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -583,7 +583,120 @@ carrying the right console karg and `fdtdir`. Like M8, physical boot is
 unverified — no RPi4B lab config or hardware access yet; the two-board
 lab config template (below) anticipates it.
 
-## 10. Open questions (non-blocking, defaults chosen)
+## 10. Phase 3: systemd-sysext support (complete)
+
+Lets a bootc-managed host merge additional files into `/usr` and `/opt`
+from separately-built "extension" images (overlayfs, activated by
+`systemd-sysext.service` before `basic.target`) — a lighter-weight way to
+layer optional content (extra tools, runtimes, libraries, drivers) onto
+the base OS than rebuilding and redeploying the entire image.
+
+**Scope decisions**: extensions are baked into the OS image at build time
+and update via the existing `bootc upgrade` flow — no separate runtime-
+fetched artifact, no new registry-pull tooling. `systemd-sysext` only
+merges files; it has no process semantics of its own, so podman (the
+proven path since M9) remains the sole way applications actually run —
+this phase is scoped to OS-level extension (libraries, runtimes, tools,
+drivers), not application execution.
+
+bootc itself (pinned v1.16.4, confirmed via `bootc --help` on real RPi5
+hardware) has no native `sysext` subcommand — there's an open,
+uncommented, unimplemented upstream proposal (bootc-dev/bootc issue #7,
+filed Dec 2022) for a future `bootc sysext add/rm` fetching sysext images
+from a registry into `/var/lib/extensions`. That future doesn't exist
+yet, so this uses ostree's existing `/etc` merge instead.
+
+**Key design driver**: `bootc-image.bbclass` moves `/var` content to
+`/usr/share/factory/var` and reseeds it via a `tmpfiles.d` `C` directive,
+which — per `tmpfiles.d(5)` — only copies "if the destination... does
+not exist yet or the destination directory is empty," and will not
+descend into an already-non-empty destination on a later deploy. Content
+seeded under `/var/...` therefore only lands on a from-scratch
+deployment; a later `bootc upgrade` to an image with different extension
+content would not refresh it. `/etc`, by contrast, goes through ostree's
+real three-way merge on every deployment. Build-time-baked extension
+content therefore lives under **`/etc/extensions/<name>/`**, not
+`/var/lib/extensions/<name>/`, to actually stay in sync with the OS
+across upgrades.
+
+### Design
+
+- **`bootc/sysext` fragment** (`meta-bootc/conf/fragments/sysext.conf`):
+  `systemd`'s `PACKAGECONFIG[sysext]` isn't in its default feature set
+  (confirmed: `systemd-sysext`/`systemd-sysext.service` were both absent
+  on our booted RPi5) — the same class of gap M9 found for
+  ostree/`libarchive`. `PACKAGECONFIG:append:pn-systemd = " sysext"`,
+  scoped to `:pn-systemd` specifically: a first attempt used
+  `:class-target` in this *global* fragment, which applied to every
+  recipe's `PACKAGECONFIG`, not just systemd's, and broke `base-files`
+  (and everything else) with "invalid PACKAGECONFIG(s): sysext" — the
+  same shape of scoping mistake M9 made with `IMAGE_PREPROCESS_COMMAND`.
+  Enabled by default (`bootc-wrynose.conf.json`'s `oe-fragments`).
+  `systemd-sysext.service` auto-activates with no extra enable/preset
+  step needed — confirmed via the OEQA suite passing with no manual
+  intervention.
+- **`bootc-sysext-image.bbclass`**: shapes a rootfs into a systemd-sysext
+  extension image — a plain directory (no squashfs/erofs/dm-verity yet,
+  mirroring composefs' own deferred-hardening status), `ROOTFS_BOOTSTRAP_INSTALL
+  = ""` and `IMAGE_FSTYPES = "tar"` (same shape as `BOOTC_INITRAMFS_IMAGE`'s
+  cross-recipe artifact), and generates `/usr/lib/extension-release.d/extension-release.<name>`
+  from the same `${DISTRO}`/`${DISTRO_VERSION}` globals `os-release.bb`
+  itself uses — guarantees ID/VERSION_ID agreement with the base image's
+  own `/etc/os-release` with zero cross-recipe parsing.
+  `BOOTC_SYSEXT_NAME` defaults to `${PN}`; a first attempt overrode it to
+  a name different from the recipe name, which broke the `systemd-sysext`
+  requirement that the `/etc/extensions/<name>` directory name match the
+  `extension-release.<name>` suffix exactly (the consuming side stages
+  content under the *recipe* name, not `BOOTC_SYSEXT_NAME`, so the two
+  must agree) — fixed by leaving the default alone.
+  Validates the rootfs contains nothing outside `/usr`,`/opt` that would
+  be silently dropped by `systemd-sysext`, with two carve-outs found by
+  actually building on two different machines: usrmerge compatibility
+  symlinks (`bin`/`sbin`/`lib` → `usr/...`, harmless — their *targets*
+  are the real, merged content), and machine/package-postprocess
+  boilerplate under `/etc` (`image.bbclass`'s own version/timestamp/
+  machine-id stamps, `ldconfig`'s cache/conf for any ELF binary,
+  meta-raspberrypi's `rpi_generate_sysctl_config` on RPi machines) — an
+  exhaustive allowlist of these would grow forever as more
+  machines/packages get added, so `/etc` content is a build warning, not
+  a fatal error; anything outside `/usr`,`/opt`,`/etc` still fails the
+  build, since there's no known legitimate reason for it to be there.
+- **Consumption** (`bootc-image.bbclass`): new `BOOTC_SYSEXT_IMAGES`
+  (space-separated recipe names) drives `do_image[depends]` on each
+  named recipe's `do_image_complete`, then untars
+  `${DEPLOY_DIR_IMAGE}/<name>-${MACHINE}.rootfs.tar` (the actual deployed
+  filename — `BOOTC_INITRAMFS_IMAGE`'s `.cpio.gz` convention doesn't
+  carry the `.rootfs` infix, a wrong assumption caught by the first
+  build attempt) into `${IMAGE_ROOTFS}/etc/extensions/<name>/`.
+- **Reference extension**: `bootc-sysext-example` installs `tree` (proven
+  to build cleanly on both machines during M9/M11 testing this session,
+  and never installed by `bootc-image-base` itself, so its presence
+  after boot unambiguously confirms the merge worked). Wired in via
+  `BOOTC_SYSEXT_IMAGES:append = " bootc-sysext-example"` on
+  `bootc-image-base`.
+- **OEQA**: `meta-bootc/lib/oeqa/runtime/cases/sysext.py`, added to
+  `bootc/testing`'s `TEST_SUITES` — `systemd-sysext status` shows
+  `bootc-sysext-example` merged, and `/usr/bin/tree` is present and
+  executable.
+
+### Verified
+
+qemux86-64: built with zero warnings; static inspection (`debugfs`)
+confirmed `/etc/extensions/bootc-sysext-example/` with a matching
+`extension-release.bootc-sysext-example` (`ID=nodistro`,
+`VERSION_ID=nodistro.0`) and `usr/bin/tree` present, before ever booting
+it. Full OEQA suite green in QEMU, including both new `sysext` cases.
+
+RPi5 (2026-07-19), hardware-verified via `scripts/rpi5-deploy-test.sh`
+run unattended end to end: build → push → `bootc upgrade` → reboot →
+verify booted digest → the M10 hardware testimage gate (including
+`sysext.py`) — all passed with no manual intervention. Confirmed live on
+the board afterward: `systemd-sysext status` shows `bootc-sysext-example`
+merged into `/usr`, `tree --version` runs, and `bootc status` shows the
+expected digest — surviving a real network upgrade/reboot cycle, not
+just a fresh flash.
+
+## 11. Open questions (non-blocking, defaults chosen)
 
 1. **DISTRO**: nodistro with config fragments (default) vs a tiny `bootc-os`
    distro conf in the layer. Default: fragments, to stay closest to the

@@ -25,6 +25,11 @@ IMAGE_INSTALL = "\
 # bootc runtime tests exercise podman; give the image a bit of headroom
 IMAGE_ROOTFS_EXTRA_SPACE = "524288"
 
+# Reference systemd-sysext extension, baked into /etc/extensions/ (see
+# bootc-image.bbclass); requires the bootc/sysext fragment for
+# systemd-sysext itself to exist on the target.
+BOOTC_SYSEXT_IMAGES:append = " bootc-sysext-example"
+
 # RPi: DTBs belong in the image so ostree stages them with the kernel
 # (/usr/lib/modules/<kver>/dtb, see bootc-image.bbclass)
 IMAGE_INSTALL:append:rpi = " kernel-devicetree"
