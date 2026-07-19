@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Phase 3 (§10, systemd-sysext support) **complete** and hardware-verified (2026-07-19). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B, a runtime-independent sysext update path (deferred by design, see §10).
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Phase 3 (§10, systemd-sysext support) **complete** and hardware-verified (2026-07-19). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B, a runtime-independent sysext update path (deferred by design, see §10), first-boot root-partition growth via systemd-repart (see §8, 2026-07-19 note).
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -288,6 +288,29 @@ Decisions made while implementing, kept here so the spec stays authoritative:
   rather than `cp -a`.
 - **wic 0.3.0 uses sfdisk**: GPT partition types must be full GUIDs
   (`EF00`-style sgdisk shorthand fails).
+- **podman graph driver forced to overlay on target (2026-07-19)**:
+  meta-virtualization's `container-host-config` ships `storage.conf`
+  with `driver = "vfs"` — chosen for build-time container deployment
+  under pseudo, but pathological at runtime: vfs has no layering, so
+  each pulled layer is a full copy of the merged tree below it. Found
+  pulling a real 11-layer ~1 GB application image on RPi5 hardware:
+  the pull wrote > 5.6 GB before filling the disk; under overlay the
+  same pull is ~1 GB and took 2m38s. Same detection gap as the M9
+  libarchive bug — the OEQA podman smoke test uses a single-layer
+  local image too small to hurt under vfs. Fixed by
+  `container-host-config.bbappend` sed'ing the driver to `overlay`,
+  scoped `:class-target` so native/nativesdk keep vfs for the
+  build-time case the default was written for (overlayfs support in
+  the target kernel is already guaranteed — systemd-sysext requires it).
+- **Root partition size is a known limitation (2026-07-19)**: the wic
+  image is sized to rootfs + `IMAGE_ROOTFS_EXTRA_SPACE` and nothing
+  grows it on first boot, so a board has the same ~1 GB root whether
+  the SD card is 8 GB or 512 GB. The lab RPi5's partition was grown in
+  place (sfdisk dump-rewrite with the hybrid-MBR entries restored
+  afterward — libfdisk rewrites sector 0 as a plain protective MBR,
+  which would make the RPi boot ROM unable to find the firmware FAT —
+  then online resize2fs); first-boot growth via systemd-repart is
+  future work, added to the §1 status line.
 
 ## 9. Phase 2: Raspberry Pi 5 (complete)
 

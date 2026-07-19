@@ -135,6 +135,15 @@ append-only so an old prompt can still be sitting in whatever you tail.
   If the currently-deployed system predates the fix, it can't pull its
   own cure (the broken binary is what does the import); bootstrap once
   via a manual reflash, then network upgrades work from then on.
+- Target podman must use the `overlay` graph driver
+  (`container-host-config.bbappend`); meta-virtualization's stock
+  `storage.conf` says `vfs`, which copies the whole merged tree per
+  layer and fills the disk on any real multi-layer pull. The single-layer
+  OEQA podman smoke test cannot catch a regression here.
+- The wic root partition is rootfs + `IMAGE_ROOTFS_EXTRA_SPACE`, never
+  grown to fill the physical disk (no systemd-repart yet). The lab
+  RPi5's otaroot was grown in place on 2026-07-19; a reflash reverts to
+  the small baked size — regrow before pulling large images.
 - `bitbake <image> -c testimage` scans every layer's
   `lib/oeqa/runtime/cases/` unconditionally (`get_runtime_paths()` in
   testimage.bbclass) — a broken module anywhere blows up the whole run
