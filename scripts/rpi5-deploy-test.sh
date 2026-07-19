@@ -102,6 +102,15 @@ wait_for_serial_login() {
 
 # (Re)assign the board's static IP over serial. Idempotent -- safe to
 # resend. Only does anything if RPI5_STATIC_IFACE/_CIDR are set.
+#
+# Verified, not fire-and-forget: a settling getty can silently eat the
+# typed command (a blind double-send was beaten in practice on
+# 2026-07-19 -- both sends lost, run failed with the board healthy), so
+# after each attempt the board is asked to print its addresses and the
+# serial log is checked for the CIDR actually being configured. The
+# probe greps for "inet $STATIC_CIDR" specifically because the echo of
+# the 'ip addr add' command itself contains the bare CIDR -- matching
+# that would confirm nothing beyond our own keystrokes arriving.
 assign_static_ip_over_serial() {
     [ -n "$STATIC_IFACE" ] && [ -n "$STATIC_CIDR" ] || return 0
     log "Assigning $STATIC_CIDR to $STATIC_IFACE over serial"
@@ -109,12 +118,25 @@ assign_static_ip_over_serial() {
     sleep 1
     serial_send "root"
     sleep 2
-    # The first command right after login can lose leading characters
-    # while getty settles; send it twice to be sure it lands.
-    serial_send "ip addr add $STATIC_CIDR dev $STATIC_IFACE"
-    sleep 1
-    serial_send "ip addr add $STATIC_CIDR dev $STATIC_IFACE"
-    sleep 2
+    attempt=1
+    while [ "$attempt" -le 5 ]; do
+        probe_offset=$(wc -c < "$SERIAL_LOG")
+        serial_send "ip addr add $STATIC_CIDR dev $STATIC_IFACE"
+        sleep 1
+        serial_send "ip addr show $STATIC_IFACE"
+        sleep 2
+        if tail -c "+$((probe_offset + 1))" "$SERIAL_LOG" \
+            | grep -q "inet $STATIC_CIDR"; then
+            log "IP confirmed over serial (attempt $attempt)"
+            return 0
+        fi
+        log "IP not confirmed over serial (attempt $attempt), retrying"
+        attempt=$((attempt + 1))
+    done
+    # Fall through rather than fail hard: the ssh wait downstream gives
+    # the definitive verdict, and its failure path explains recovery.
+    log "WARNING: could not confirm $STATIC_CIDR on $STATIC_IFACE over serial"
+    return 0
 }
 
 wait_for_ssh() {
