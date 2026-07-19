@@ -140,10 +140,11 @@ append-only so an old prompt can still be sitting in whatever you tail.
   `storage.conf` says `vfs`, which copies the whole merged tree per
   layer and fills the disk on any real multi-layer pull. The single-layer
   OEQA podman smoke test cannot catch a regression here.
-- The wic root partition is rootfs + `IMAGE_ROOTFS_EXTRA_SPACE`, never
-  grown to fill the physical disk (no systemd-repart yet). The lab
-  RPi5's otaroot was grown in place on 2026-07-19; a reflash reverts to
-  the small baked size — regrow before pulling large images.
+- The wic root partition is rootfs + `IMAGE_ROOTFS_EXTRA_SPACE` at
+  flash time; the `bootc-growfs` service grows it to fill the disk on
+  boot. It deliberately avoids systemd-repart (libfdisk GPT writes
+  clobber the hybrid MBR the RPi boot ROM needs) — keep the sector-0
+  backup/restore in the script if it's ever reworked.
 - `bitbake <image> -c testimage` scans every layer's
   `lib/oeqa/runtime/cases/` unconditionally (`get_runtime_paths()` in
   testimage.bbclass) — a broken module anywhere blows up the whole run

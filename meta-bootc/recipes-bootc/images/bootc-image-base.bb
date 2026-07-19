@@ -15,6 +15,7 @@ IMAGE_INSTALL = "\
     kernel-image \
     kernel-modules \
     bootc \
+    bootc-growfs \
     ostree \
     podman \
     e2fsprogs-e2fsck \

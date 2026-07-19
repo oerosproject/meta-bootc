@@ -1,0 +1,14 @@
+[Unit]
+Description=Grow the root partition and filesystem to fill the disk
+# Ordinary default dependencies are fine: the script only needs the
+# (already-mounted) sysroot's backing block device and is an idempotent
+# no-op once grown, so precise early-boot ordering buys nothing.
+Before=podman.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/bootc-growfs
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

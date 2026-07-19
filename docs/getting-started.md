@@ -599,13 +599,15 @@ layout, firmware, U-Boot, or ESP still require a manual reflash.
   deployed board shows `vfs-layers/` under
   `/var/lib/containers/storage`, its image predates the fix — edit
   `/etc/containers/storage.conf` on-device and `podman system reset`.
-- **Root partition size is fixed at build time**: the wic image sizes
-  the root partition to the rootfs plus `IMAGE_ROOTFS_EXTRA_SPACE`
-  (512 MB by default) and nothing grows it to fill the physical disk on
-  first boot, so `/var/lib/containers` headroom is small regardless of
-  card size. Until first-boot growth lands (see future work), either
-  raise `IMAGE_ROOTFS_EXTRA_SPACE` before flashing or grow the
-  partition and filesystem in place on the device.
+- **Root partition growth is boot-time, not build-time**: the wic image
+  is sized to the rootfs plus `IMAGE_ROOTFS_EXTRA_SPACE` (512 MB by
+  default), and the `bootc-growfs` oneshot service in the base image
+  grows the root partition and filesystem to fill the physical disk on
+  boot (idempotent; preserves the hybrid MBR that Raspberry Pi machines
+  boot through, which is why systemd-repart — whose GPT writes clobber
+  it — isn't used). Boards flashed with images that predate
+  `bootc-growfs` stay at their small baked size until upgraded to an
+  image that includes it, or grown by hand.
 - **The automated upgrade OEQA test is unwritten**: the upgrade/rollback
   mechanism is proven on real hardware, but a QEMU-based automated
   `test_bootc_upgrade` (serving the image to the guest) hasn't been
@@ -626,9 +628,6 @@ layout, firmware, U-Boot, or ESP still require a manual reflash.
   upstream; this project deliberately uses build-time baking through the
   proven `bootc upgrade` path instead. A runtime-independent sysext
   update path is explicit future work.
-- **First-boot partition growth** (e.g. systemd-repart) so the root
-  filesystem expands to fill the physical disk instead of staying at
-  its build-time size.
 - **composefs-backed storage** (bootc supports it; plain ostree for now).
 - **Legacy BIOS boot** (UEFI only) and **bootupd** (bootloader updates —
   GRUB is installed once at disk-image creation).

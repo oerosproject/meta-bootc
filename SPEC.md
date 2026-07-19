@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Phase 3 (§10, systemd-sysext support) **complete** and hardware-verified (2026-07-19). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B, a runtime-independent sysext update path (deferred by design, see §10), first-boot root-partition growth via systemd-repart (see §8, 2026-07-19 note).
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Phase 3 (§10, systemd-sysext support) **complete** and hardware-verified (2026-07-19). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B, a runtime-independent sysext update path (deferred by design, see §10).
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -302,15 +302,27 @@ Decisions made while implementing, kept here so the spec stays authoritative:
   scoped `:class-target` so native/nativesdk keep vfs for the
   build-time case the default was written for (overlayfs support in
   the target kernel is already guaranteed — systemd-sysext requires it).
-- **Root partition size is a known limitation (2026-07-19)**: the wic
-  image is sized to rootfs + `IMAGE_ROOTFS_EXTRA_SPACE` and nothing
-  grows it on first boot, so a board has the same ~1 GB root whether
-  the SD card is 8 GB or 512 GB. The lab RPi5's partition was grown in
-  place (sfdisk dump-rewrite with the hybrid-MBR entries restored
-  afterward — libfdisk rewrites sector 0 as a plain protective MBR,
-  which would make the RPi boot ROM unable to find the firmware FAT —
-  then online resize2fs); first-boot growth via systemd-repart is
-  future work, added to the §1 status line.
+- **Root partition size was a known limitation, now fixed by
+  `bootc-growfs` (2026-07-19)**: the wic image is sized to rootfs +
+  `IMAGE_ROOTFS_EXTRA_SPACE` and nothing grew it on boot, so a board
+  had the same ~1 GB root whether the SD card was 8 GB or 512 GB. The
+  lab RPi5's partition was first grown in place by hand (sfdisk
+  dump-rewrite with the hybrid-MBR entries restored afterward — then
+  online resize2fs), and that exact procedure is now packaged as
+  `bootc-growfs`: a oneshot systemd service + BusyBox-compatible shell
+  script in the base image that, on every boot, grows the sysroot's
+  backing partition and ext4 filesystem to fill the disk (idempotent
+  no-op under a 64 MiB gain threshold, only if it's the last
+  partition, GPT only). **Deliberately not systemd-repart**: libfdisk-
+  based GPT writers regenerate sector 0 as a plain protective MBR,
+  which on the gpt-hybrid RPi layout destroys the hybrid MBR the boot
+  ROM reads the firmware FAT through — bricking the board at the next
+  power cycle. The script backs up sector 0 and restores the four MBR
+  partition slots after the GPT write (a harmless protective-MBR
+  rewrite on plain-GPT machines like qemux86-64). Growth verified in
+  QEMU by enlarging the deployed wic before boot; the no-op path
+  verified on the (already-grown) RPi5 board; a real RPi first-boot
+  growth exercises at the next manual reflash.
 
 ## 9. Phase 2: Raspberry Pi 5 (complete)
 
