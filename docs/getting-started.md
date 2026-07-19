@@ -321,6 +321,14 @@ Since `bootc-image-base` never installs `tree` itself, its presence
 unambiguously proves the merge worked — a pattern worth copying when you
 add your own extensions.
 
+Beyond the example, the layer ships a small catalogue of developer-tools
+extensions (wired into `bootc-image-base` by default): `sysext-debug`
+(strace/ltrace/gdb/binutils/elfutils), `sysext-hw-bringup`
+(i2c-tools/libgpiod-tools/devmem2/can-utils/evtest/usbutils/pciutils/
+dtc/mtd-utils), and `sysext-shell-comfort` (vim/tmux/less/rsync). See
+SPEC.md §10 for the full catalogue including planned bundles
+(trace-perf, net-debug, storage, python) and their caveats.
+
 ### Template: your own sysext extension
 
 ```bitbake

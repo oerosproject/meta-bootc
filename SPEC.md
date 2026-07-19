@@ -731,6 +731,44 @@ merged into `/usr`, `tree --version` runs, and `bootc status` shows the
 expected digest — surviving a real network upgrade/reboot cycle, not
 just a fresh flash.
 
+### Developer-tools extension catalogue (2026-07-19)
+
+Thematic sysext bundles giving embedded developers on-hardware
+development and debugging tools without fattening the minimal base
+image. Bundled by workflow (each extension is one overlay mount and one
+`/etc/extensions/` entry, so a handful of bundles beats one-per-tool).
+All packages verified present in the pinned layers. **Wave 1**
+(implemented, wired into `bootc-image-base`, covered by
+`sysext.py` OEQA cases asserting each bundle's marquee tool runs):
+
+| # | Extension | Contents | Purpose |
+|---|---|---|---|
+| 1 | `sysext-debug` | strace ltrace gdb gdbserver file binutils elfutils(+binutils) | syscall/library tracing, native + remote debugging, binary inspection |
+| 2 | `sysext-hw-bringup` | i2c-tools libgpiod-tools devmem2 can-utils evtest usbutils pciutils dtc mtd-utils | bus/pin poking, device enumeration, running-devicetree decompilation |
+| 3 | `sysext-shell-comfort` | vim tmux less rsync | serial/ssh session quality of life (tree stays exclusive to bootc-sysext-example so that extension's merge proof remains unambiguous) |
+
+**Planned** (listed for design completeness, not yet implemented):
+
+| # | Extension | Contents | Notes |
+|---|---|---|---|
+| 4 | `sysext-trace-perf` | perf trace-cmd sysstat htop powertop stress-ng | perf is built from the kernel recipe → this bundle is kernel-locked; safe here because extensions update atomically with the kernel via `bootc upgrade`, but not reusable across kernels |
+| 5 | `sysext-net-debug` | tcpdump ethtool iperf3 socat mtr (opt: nmap tcpreplay) | capture, PHY/link diagnostics, throughput, path analysis |
+| 6 | `sysext-storage` | mmc-utils nvme-cli smartmontools fio hdparm memtester | eMMC/SD/NVMe health, SMART, I/O benchmarking, RAM testing |
+| 7 | `sysext-python` | python3 python3-modules | on-target scripting; tens of MB, which is exactly why it is an extension and not base-image content |
+
+Deliberately out of catalogue: `packagegroup-core-buildessential`
+(on-target gcc/make works but is SDK-sized — its own clearly-labeled
+extension if ever wanted) and a debug-symbols extension carrying the
+base image's `-dbg` packages (valuable for on-target gdb, but must
+match the exact base build — a separate experiment). No SPI tools: no
+spi-tools recipe exists in the pinned layers.
+
+Sizing note: extensions ship inside the OS image (`/etc/extensions/`),
+so every bundle fattens the OCI artifact and each upgrade download —
+rough costs: debug ~40–60 MB, trace-perf ~30 MB, net ~15 MB,
+hw-bringup ~10 MB, storage ~15 MB, shell-comfort ~35 MB (vim
+dominates), python ~50 MB+.
+
 ## 11. Open questions (non-blocking, defaults chosen)
 
 1. **DISTRO**: nodistro with config fragments (default) vs a tiny `bootc-os`
