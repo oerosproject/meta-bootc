@@ -19,7 +19,11 @@ The layer provides:
 - OEQA runtime tests, run in QEMU via `bitbake bootc-image-base -c testimage`
 
 Any UEFI MACHINE should be able to use the classes; **qemux86-64** is the
-reference and continuously tested target.
+reference and continuously tested target. **Raspberry Pi 5**
+(`raspberrypi5`, boots via U-Boot in EFI mode into the same grub-efi →
+BLS → ostree chain) is supported and verified against physical
+hardware — see [Raspberry Pi](#raspberry-pi-phase-2) below. **Raspberry
+Pi 4B** 64-bit (`raspberrypi4-64`) is also supported, build-verified only.
 
 ## Quick start (bitbake-setup)
 
@@ -70,6 +74,37 @@ bitbake bootc-image-base -c testimage
 
 Boots the wic image under OVMF and runs the `bootc` OEQA suite: systemd
 state, ostree deployment checks, `bootc status`, and a podman smoke test.
+
+## Raspberry Pi (Phase 2)
+
+```sh
+./bitbake/bin/bitbake-setup init /path/to/yocto-bootc/bootc-wrynose.conf.json \
+    bootc machine/raspberrypi5   # or machine/raspberrypi4-64
+source <top-dir>/bootc-raspberrypi5/build/init-build-env
+bitbake bootc-image-base
+```
+
+The wic image's ESP doubles as the RPi firmware FAT partition (firmware
+blobs, `config.txt`, DTBs/overlays, U-Boot as the firmware "kernel",
+grub-efi as the actual EFI payload). Flashing to an SD card and the
+serial/network rig needed for hardware testing are manual, host-specific
+setup — see `SPEC.md` §9 for the disk-layout design and risks, and
+`CLAUDE.md` for driving the hardware test loop day to day.
+
+RPi5 has been verified end to end against physical hardware: boot,
+`bootc status`, a network `bootc upgrade`/`rollback` cycle against a LAN
+registry, the OEQA suite running over ssh (`TEST_TARGET=simpleremote`),
+and a fully unattended build → push → upgrade → reboot → test cycle via
+`scripts/rpi5-deploy-test.sh`.
+
+Two fragments enable the hardware-specific bits (both host/lab-specific,
+override their `BOOTC_DEV_REGISTRY`/`TEST_TARGET_IP`/`TEST_SERVER_IP`
+defaults in `local.conf`):
+
+| Fragment | Purpose |
+|---|---|
+| `bootc/dev-registry` | points `BOOTC_IMAGE_REFERENCE` at a LAN dev registry and marks it insecure (plain HTTP) |
+| `bootc/hardware-testing` | runs the OEQA suite (enable alongside `bootc/testing`) against real hardware over ssh instead of QEMU |
 
 ## Using the classes in your own image
 

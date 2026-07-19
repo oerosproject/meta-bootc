@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7–M11 met, all hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the existing OEQA suite running against real hardware over `simpleremote`, and `scripts/rpi5-deploy-test.sh` running the full build→push→upgrade→reboot→verify→test cycle unattended. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: M12 (docs/close-out), composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) **complete**: M7–M12 all met and hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the OEQA suite over `simpleremote`, a fully unattended build→push→upgrade→reboot→verify→test loop (`scripts/rpi5-deploy-test.sh`), and a real trivial change (os-release `VARIANT=bootc`) demonstrated end to end through it with no manual intervention. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd, extending the hardware loop to Raspberry Pi 4B.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -289,7 +289,7 @@ Decisions made while implementing, kept here so the spec stays authoritative:
 - **wic 0.3.0 uses sfdisk**: GPT partition types must be full GUIDs
   (`EF00`-style sgdisk shorthand fails).
 
-## 9. Phase 2: Raspberry Pi 5 (in progress)
+## 9. Phase 2: Raspberry Pi 5 (complete)
 
 Decisions (2026-07-17): boot via **U-Boot in EFI mode loading grub-efi**
 (reuses the whole existing grub → `/boot/loader/grub.cfg` → ostree chain);
@@ -548,6 +548,20 @@ Claude-facing operational instructions for running this loop live in
   staged, rebooted, IP reassigned, ssh reachable, booted digest verified
   against the pushed digest, and the M10 hardware testimage gate — all
   passed unattended in one script invocation. **M11 closed.**
+- **M12 (2026-07-18), close-out**: README (`meta-bootc/README.md`)
+  updated with a Raspberry Pi section (quick start, ESP/firmware-FAT
+  design summary, the two hardware fragments, pointers to §9/CLAUDE.md
+  for detail) and the top summary line now flags RPi5 as
+  hardware-verified. The trivial-change demonstration this milestone
+  calls for: a real (not throwaway) `os-release.bbappend` adding
+  `VARIANT`/`VARIANT_ID="bootc"` — genuinely useful OS identification
+  for a bootc-based image, not a test fixture — run through
+  `scripts/rpi5-deploy-test.sh` with no manual intervention beyond
+  invoking the script. It built, pushed, staged, rebooted, and passed
+  the M10 testimage gate unattended; `ssh ... cat /etc/os-release`
+  afterward confirmed `VARIANT="bootc"` / `VARIANT_ID=bootc` present on
+  the running board. qemux86-64 rebuilt and its full OEQA suite stays
+  green (the bbappend is global). **M12 closed — Phase 2 (M7–M12) complete.**
 
 ### Additional machine: Raspberry Pi 4B (2026-07-18)
 
