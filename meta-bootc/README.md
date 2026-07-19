@@ -18,6 +18,12 @@ The layer provides:
   into ostree deployments
 - OEQA runtime tests, run in QEMU via `bitbake bootc-image-base -c testimage`
 
+New to bootc or to Yocto? Start with the walkthrough in
+[`docs/getting-started.md`](../docs/getting-started.md) (tool overview,
+build/QEMU/upgrade commands, systemd-sysext usage, recipe templates,
+hardware-lab/registry setup, and current project status); this README is
+the layer reference.
+
 Any UEFI MACHINE should be able to use the classes; **qemux86-64** is the
 reference and continuously tested target. **Raspberry Pi 5**
 (`raspberrypi5`, boots via U-Boot in EFI mode into the same grub-efi →
