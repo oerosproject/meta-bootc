@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7, M8, and M9 met (M9 hardware-verified 2026-07-18: `bootc upgrade`/`rollback` proven end to end over a real network against a real registry — the functional gap behind §5.1's stretch goal, though that goal's own deliverable, an automated qemu-based OEQA test case, is still unimplemented). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7–M10 met, all hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, and the existing OEQA suite running against real hardware over `simpleremote`. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: M11 (automated HIL loop), M12 (docs/close-out), composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -474,6 +474,39 @@ Claude-facing operational instructions for running this loop live in
   itself (an automated qemu-based OEQA test, `virtfs`/9p or TCP registry
   serving the guest) is still unwritten; §5.1 is updated accordingly
   rather than marked done.
+- **M10 (2026-07-18), hardware-verified**: new `bootc/hardware-testing`
+  fragment sets `TEST_TARGET = "simpleremote"` plus placeholder
+  `TEST_TARGET_IP`/`TEST_SERVER_IP` (real values via local.conf,
+  per-lab, same convention as `BOOTC_DEV_REGISTRY`). Enable it alongside
+  `bootc/testing`, which still supplies `TEST_SUITES` and the
+  empty-root-password `IMAGE_FEATURES` that `simpleremote` also
+  requires. `SimpleRemoteTarget` (oe-core's `targetcontrol.py`) just
+  opens an ssh connection to an already-running, already-flashed board —
+  no deploy/flash step — so this runs directly against whatever the
+  board is currently booted into; no rebuild or reboot needed for M10
+  itself.
+  **Real (upstream) bug found**: `bitbake bootc-image-base -c testimage`
+  failed outright — not from our config, but because
+  `get_runtime_paths()` (testimage.bbclass) scans *every* layer's
+  `lib/oeqa/runtime/cases/` unconditionally, and meta-raspberrypi's
+  `wrynose`-branch `parselogs_rpi.py` throws `NameError: name
+  'common_errors' is not defined` at import time — it uses an
+  `ignore_errors[machine] = rpi_errors + common_errors` dict pattern
+  against a module-level `common_errors` that no longer exists in this
+  oe-core's `parselogs.py` (now a flat `cls.ignore_errors = []` class
+  attribute, not a dict). This broke test discovery entirely, before
+  any of our own tests ran. Worked around with a local edit to the
+  fetched `meta-raspberrypi` checkout (both the raspberrypi5 and
+  raspberrypi4-64 setups) removing the four dead
+  `ignore_errors[...]` lines — **not tracked in git** (`build/` is
+  gitignored); this is upstream breakage on a floating branch
+  (`wrynose`), not something to carry a permanent local workaround for
+  in this project. Re-check if `bitbake-setup init` is ever rerun (fresh
+  clone may already have it fixed, or may need the same edit reapplied).
+  After the workaround: full suite green against real hardware — `ping`,
+  `ssh`, `bootc_status`, `ostree_deployment`, `podman_smoke`,
+  `systemd_running` — with the board never rebooting during the run (as
+  expected for `simpleremote`). **M10 closed.**
 
 ### Additional machine: Raspberry Pi 4B (2026-07-18)
 

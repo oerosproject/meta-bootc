@@ -106,6 +106,15 @@ just resend it.
   If the currently-deployed system predates the fix, it can't pull its
   own cure (the broken binary is what does the import); bootstrap once
   via a manual reflash, then network upgrades work from then on.
+- `bitbake <image> -c testimage` scans every layer's
+  `lib/oeqa/runtime/cases/` unconditionally (`get_runtime_paths()` in
+  testimage.bbclass) — a broken module anywhere blows up the whole run
+  before any of our tests execute, regardless of `TEST_SUITES`. RPi
+  setups currently need a local (untracked, `build/` is gitignored) fix
+  to meta-raspberrypi's `wrynose`-branch `parselogs_rpi.py`, which
+  references a `common_errors` name that no longer exists in this
+  oe-core's `parselogs.py`; see SPEC §9's M10 note. Re-check after any
+  fresh `bitbake-setup init`.
 - Commits: author Rob Woolley <rob.woolley@windriver.com>, with
   `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` and
   `Signed-off-by: Rob Woolley <rob.woolley@windriver.com>`.
