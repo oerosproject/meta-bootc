@@ -19,6 +19,10 @@ class SysextTest(OERuntimeTestCase):
         'sysext-debug': 'strace -V',
         'sysext-hw-bringup': 'gpiodetect --version',
         'sysext-shell-comfort': 'tmux -V',
+        'sysext-net-debug': 'tcpdump --version',
+        'sysext-storage': 'fio --version',
+        'sysext-trace-perf': 'perf --version',
+        'sysext-python': 'python3 --version',
     }
 
     @OETestDepends(['ssh.SSHTest.test_ssh'])

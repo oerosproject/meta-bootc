@@ -36,6 +36,10 @@ BOOTC_SYSEXT_IMAGES:append = " \
     sysext-debug \
     sysext-hw-bringup \
     sysext-shell-comfort \
+    sysext-net-debug \
+    sysext-storage \
+    sysext-trace-perf \
+    sysext-python \
 "
 
 # RPi: DTBs belong in the image so ostree stages them with the kernel

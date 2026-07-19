@@ -737,23 +737,19 @@ Thematic sysext bundles giving embedded developers on-hardware
 development and debugging tools without fattening the minimal base
 image. Bundled by workflow (each extension is one overlay mount and one
 `/etc/extensions/` entry, so a handful of bundles beats one-per-tool).
-All packages verified present in the pinned layers. **Wave 1**
-(implemented, wired into `bootc-image-base`, covered by
-`sysext.py` OEQA cases asserting each bundle's marquee tool runs):
+All packages verified present in the pinned layers. All seven bundles
+are **implemented** (wave 1: 1–3 on 2026-07-19, wave 2: 4–7 the same
+day), wired into `bootc-image-base`, and covered by `sysext.py` OEQA
+cases asserting each bundle's marquee tool merges *and executes*:
 
-| # | Extension | Contents | Purpose |
+| # | Extension | Contents | Purpose / notes |
 |---|---|---|---|
 | 1 | `sysext-debug` | strace ltrace gdb gdbserver file binutils elfutils(+binutils) | syscall/library tracing, native + remote debugging, binary inspection |
 | 2 | `sysext-hw-bringup` | i2c-tools libgpiod-tools devmem2 can-utils evtest usbutils pciutils dtc mtd-utils | bus/pin poking, device enumeration, running-devicetree decompilation |
 | 3 | `sysext-shell-comfort` | vim tmux less rsync | serial/ssh session quality of life (tree stays exclusive to bootc-sysext-example so that extension's merge proof remains unambiguous) |
-
-**Planned** (listed for design completeness, not yet implemented):
-
-| # | Extension | Contents | Notes |
-|---|---|---|---|
-| 4 | `sysext-trace-perf` | perf trace-cmd sysstat htop powertop stress-ng | perf is built from the kernel recipe → this bundle is kernel-locked; safe here because extensions update atomically with the kernel via `bootc upgrade`, but not reusable across kernels |
-| 5 | `sysext-net-debug` | tcpdump ethtool iperf3 socat mtr (opt: nmap tcpreplay) | capture, PHY/link diagnostics, throughput, path analysis |
-| 6 | `sysext-storage` | mmc-utils nvme-cli smartmontools fio hdparm memtester | eMMC/SD/NVMe health, SMART, I/O benchmarking, RAM testing |
+| 4 | `sysext-net-debug` | tcpdump ethtool iperf3 socat mtr | capture, PHY/link diagnostics, throughput, path analysis (nmap/tcpreplay deliberately left out as heavier optional adds) |
+| 5 | `sysext-storage` | mmc-utils nvme-cli smartmontools fio hdparm memtester | eMMC/SD/NVMe health, SMART, I/O benchmarking, RAM testing |
+| 6 | `sysext-trace-perf` | perf trace-cmd sysstat htop powertop stress-ng | **kernel-locked**: perf is built from the kernel recipe; safe here because extensions update atomically with the kernel via `bootc upgrade`, but this bundle is not reusable across images with different kernels |
 | 7 | `sysext-python` | python3 python3-modules | on-target scripting; tens of MB, which is exactly why it is an extension and not base-image content |
 
 Deliberately out of catalogue: `packagegroup-core-buildessential`
