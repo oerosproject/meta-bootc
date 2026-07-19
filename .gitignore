@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 # host-specific lab configuration
 /rpi-lab.conf
+# hardware-loop runtime artifacts (serial captures, etc.)
+/scratch/
+bitbake-cookerdaemon.log

@@ -115,3 +115,15 @@ EOF
         done
     fi
 }
+
+# Invoked via IMAGE_PREPROCESS_COMMAND by the bootc/dev-registry fragment
+# only; marks BOOTC_DEV_REGISTRY as an insecure (HTTP) registry so
+# 'bootc upgrade'/'switch' can pull from a plain-HTTP LAN dev registry.
+bootc_write_dev_registries_conf () {
+    install -d ${IMAGE_ROOTFS}${sysconfdir}/containers/registries.conf.d
+    cat > ${IMAGE_ROOTFS}${sysconfdir}/containers/registries.conf.d/999-bootc-dev.conf <<EOF
+[[registry]]
+location = "${BOOTC_DEV_REGISTRY}"
+insecure = true
+EOF
+}

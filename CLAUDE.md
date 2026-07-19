@@ -61,6 +61,22 @@ setup you sourced (`bootc-raspberrypi5` → `RPI5_*`, `bootc-raspberrypi4-64`
    analysis; restore the board with `ssh root@$PI_HOST bootc rollback &&
    systemctl reboot` (over serial if ssh is dead) before iterating.
 
+### Direct-Ethernet-cable rig (no DHCP on the link)
+
+If the board is reached over a point-to-point Ethernet cable rather than
+the lab LAN: the board's IP is set at runtime over serial
+(`ip addr add $RPI_HOST/24 dev eth0`) and does **not** persist across a
+reboot or reflash (it's not written to a network config file) — reset it
+after every reboot before assuming ssh is reachable. On the build-host
+side, a NetworkManager connection for the link can also drop when the
+board power-cycles; if ping/ssh to the board suddenly fail with the host
+interface itself looking fine, check `nmcli device status` and
+`nmcli connection up <name>` before assuming the board is the problem.
+Serial quirk: the first command sent immediately after a login prompt
+can lose its leading characters (login/getty still settling) — if a
+command's echo looks truncated or produces a bogus "not found" error,
+just resend it.
+
 ### Rules for the loop
 
 - Never leave the board powered off or mid-flash at the end of a turn.
@@ -83,6 +99,13 @@ setup you sourced (`bootc-raspberrypi5` → `RPI5_*`, `bootc-raspberrypi4-64`
 - The deployed commit must carry `ostree.manifest*` +
   `ostree.container.image-config` metadata and a
   `ostree/container/blob/<digest>` layer ref or `bootc status` fails.
+- Target ostree needs `libarchive` in `PACKAGECONFIG` (not in meta-oe's
+  default) or `bootc upgrade`/`switch` fails on the first real registry
+  pull with "not compiled with libarchive support" — build-time testing
+  never catches this since it doesn't exercise a registry pull on-target.
+  If the currently-deployed system predates the fix, it can't pull its
+  own cure (the broken binary is what does the import); bootstrap once
+  via a manual reflash, then network upgrades work from then on.
 - Commits: author Rob Woolley <rob.woolley@windriver.com>, with
   `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` and
   `Signed-off-by: Rob Woolley <rob.woolley@windriver.com>`.

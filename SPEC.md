@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7 and M8 met (M8 hardware-verified 2026-07-18). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: over-the-wire `bootc upgrade` runtime test (spec §5.1 stretch goal), composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7, M8, and M9 met (M9 hardware-verified 2026-07-18: `bootc upgrade`/`rollback` proven end to end over a real network against a real registry — the functional gap behind §5.1's stretch goal, though that goal's own deliverable, an automated qemu-based OEQA test case, is still unimplemented). Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -179,6 +179,13 @@ booted under OVMF via the standard testimage/runqemu machinery:
 The upgrade test is a **stretch goal** in this iteration: pass/fail of the first
 four is the acceptance gate; the upgrade test may land as `@skipUnless` on an
 env knob if guest↔host image transport proves fragile.
+
+Still unimplemented as of M9 (2026-07-18): the underlying upgrade/rollback
+mechanism it would exercise is now proven working (verified by hand against
+real RPi5 hardware and a real registry, see §9's M9 implementation note —
+including a real target-side bug, missing `libarchive` support in ostree,
+that this kind of test would have caught earlier), but `test_bootc_upgrade`
+itself, as an automated qemu-based OEQA case, hasn't been written.
 
 ### 5.2 Convenience script
 
@@ -423,6 +430,50 @@ Claude-facing operational instructions for running this loop live in
   after M9 stands up the registry (an origin update, not a reflash), or
   by setting `BOOTC_IMAGE_REFERENCE` to the real registry address before
   the next flash.
+- **M9 (2026-07-18), hardware-verified**: new `bootc/dev-registry`
+  fragment (`BOOTC_DEV_REGISTRY`, default overridden per-lab in
+  `local.conf`) rewrites `BOOTC_IMAGE_REFERENCE` to point at the LAN
+  registry and bakes a `registries.conf.d` snippet marking it insecure
+  (HTTP); the write happens via `IMAGE_PREPROCESS_COMMAND`, scoped
+  `:pn-bootc-image-base` since `IMAGE_PREPROCESS_COMMAND` is global and
+  `bootc-initramfs` doesn't inherit `bootc-image.bbclass` (a first
+  attempt without the `pn-` scope warned with "Function ... doesn't
+  exist" on that recipe). `scripts/bootc-push.sh` added
+  (`skopeo copy oci:<deploy>/<image>-latest-oci:latest
+  docker://$REGISTRY/<image>:latest --dest-tls-verify=false`, reads
+  `REGISTRY` from `rpi-lab.conf`).
+  Rig for this session: direct Ethernet cable, build host and RPi5
+  statically addressed point-to-point (no DHCP on the link;
+  the board's IP is set at runtime over serial and does not survive a
+  reboot/reflash, since it was never written to a persistent network
+  config).
+  **Real bug found and fixed**: the very first `bootc switch` to the LAN
+  registry failed — `ostree is not compiled with libarchive support`.
+  meta-oe's `ostree_2026.1.bb` doesn't include `libarchive` in its
+  default target `PACKAGECONFIG`, but bootc/ostree-ext needs it to
+  import pulled container layers as tar streams; nothing had caught this
+  before because the M4–M6 OEQA suite never exercised a real registry
+  pull on-target (this was the exact §5.1 stretch-goal gap). Fixed by
+  adding `libarchive` to `PACKAGECONFIG:append:class-target` in the
+  project's `ostree_%.bbappend`. Because the currently-booted system's
+  own (unfixed) ostree binary is what performs the pull/import, the fix
+  couldn't be delivered via `bootc upgrade`/`switch` — a one-time manual
+  SD reflash was required to bootstrap a working updater onto the board;
+  every upgrade since has worked over the network with no further
+  reflash.
+  Verified after the reflash: `bootc upgrade` with a real content
+  difference (a temporary extra package, added via a local.conf-only
+  `IMAGE_INSTALL:append:pn-bootc-image-base` override, never committed)
+  staged correctly, and after `systemctl reboot` the booted digest
+  matched the pushed digest exactly, with the new content present.
+  `bootc rollback` + reboot then returned to the exact prior digest, with
+  the new content absent, and `bootc status` correctly showed the
+  rollback slot pointing at the deployment being replaced each time.
+  **M9 closed.** This proves the functional gap behind §5.1's
+  `test_bootc_upgrade` stretch goal is not a gap — but that test case
+  itself (an automated qemu-based OEQA test, `virtfs`/9p or TCP registry
+  serving the guest) is still unwritten; §5.1 is updated accordingly
+  rather than marked done.
 
 ### Additional machine: Raspberry Pi 4B (2026-07-18)
 
