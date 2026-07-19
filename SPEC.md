@@ -1,6 +1,6 @@
 # SPEC: bootc support for the Yocto Project (meta-bootc)
 
-**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7–M10 met, all hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, and the existing OEQA suite running against real hardware over `simpleremote`. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: M11 (automated HIL loop), M12 (docs/close-out), composefs, BIOS boot, bootupd.
+**Status:** Phase 1 implemented; all milestones (M0–M6) met on qemux86-64 (see §8 implementation notes). Phase 2 (Raspberry Pi 5, §9) in progress: M7–M11 met, all hardware-verified (2026-07-18) — build environment, boot chain, registry/upgrade/rollback path, the existing OEQA suite running against real hardware over `simpleremote`, and `scripts/rpi5-deploy-test.sh` running the full build→push→upgrade→reboot→verify→test cycle unattended. Raspberry Pi 4B added as a second supported machine (build-verified only, pending hardware). Remaining future work: M12 (docs/close-out), composefs, BIOS boot, bootupd.
 **Date:** 2026-07-17
 **Author:** Claude (with Rob Woolley)
 
@@ -507,6 +507,47 @@ Claude-facing operational instructions for running this loop live in
   `ssh`, `bootc_status`, `ostree_deployment`, `podman_smoke`,
   `systemd_running` — with the board never rebooting during the run (as
   expected for `simpleremote`). **M10 closed.**
+- **M11 (2026-07-18), hardware-verified**: `scripts/rpi5-deploy-test.sh`
+  implements the loop design above (build → push → stage → reboot →
+  wait-for-login → verify digest → testimage → verdict), plus, specific
+  to this no-DHCP direct-Ethernet-cable rig, reassigning the board's
+  static IP over serial after every reboot (`RPI5_STATIC_IFACE`/
+  `RPI5_STATIC_CIDR` in `rpi-lab.conf`; a no-op if unset, for a rig with
+  persistent addressing). On failure: saves a timestamped serial-log
+  copy and attempts `bootc rollback` over ssh, but only if a deployment
+  was actually staged this run (see bugs below) — never touches the
+  board for a failure that happened before that point (e.g. a build
+  failure).
+  **Three real bugs found by actually running it**, not by inspection:
+  (1) the build subshell sourced `oe-init-build-env` (which references
+  `BASH_SOURCE`) under `#!/bin/sh` — dash, this host's `/bin/sh` — set
+  the shebang to `#!/bin/bash`, since bitbake tooling assumes bash
+  regardless of the calling script's own shell; (2) that same sourcing
+  failed under `set -u` (`oe-init-build-env` references unset variables)
+  — relaxed `nounset` just around the two `. .../init-build-env` calls;
+  (3) the first live run's `fail()` unconditionally ran `bootc rollback
+  && systemctl reboot`, which fired on a bare build failure that had
+  never touched the board — added a `STAGED` guard, set only after
+  `bootc upgrade` itself succeeds, and split the `bootc upgrade &&
+  systemctl reboot` single-ssh-call into two separate calls (the reboot
+  severing the connection was otherwise indistinguishable from upgrade
+  itself failing). A fourth issue surfaced running for real rather than
+  by reasoning about the code: a fixed `sleep 5` before reassigning the
+  serial IP was nowhere near long enough for the board to reach a fresh
+  login prompt (U-Boot + kernel + systemd boot took ~40s end to end),
+  so the login/IP-assignment characters were sent into the void and the
+  run then spent its full 180s ssh-wait budget for nothing (not a real
+  hang — the board was sitting at its login prompt the whole time).
+  Fixed with `wait_for_serial_login()`, which polls the serial log for a
+  fresh `login:`/panic/emergency-mode pattern appearing *after* a byte
+  offset captured at reboot time (serial.log is append-only and never
+  truncated, so a naive tail-based check risks matching a stale prompt
+  left over from a previous boot).
+  After all four fixes: a full run — real content change (temporary,
+  uncommitted local.conf package addition), fresh digest built, pushed,
+  staged, rebooted, IP reassigned, ssh reachable, booted digest verified
+  against the pushed digest, and the M10 hardware testimage gate — all
+  passed unattended in one script invocation. **M11 closed.**
 
 ### Additional machine: Raspberry Pi 4B (2026-07-18)
 

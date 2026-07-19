@@ -40,6 +40,17 @@ setup you sourced (`bootc-raspberrypi5` → `RPI5_*`, `bootc-raspberrypi4-64`
 
 ### Iteration loop (OS-content changes — the normal case)
 
+For RPi5, `scripts/rpi5-deploy-test.sh` runs the whole loop unattended
+(SPEC §9 M11): build → push → stage → reboot → wait-for-login-over-serial
+→ reassign the board's IP if `RPI5_STATIC_IFACE`/`RPI5_STATIC_CIDR` are
+set → wait for ssh → verify booted digest == pushed digest → the M10
+hardware testimage gate → verdict. On failure it saves a timestamped
+serial-log copy and attempts `bootc rollback` over ssh, but only if it
+actually got as far as staging an upgrade this run. Just run it and read
+`scratch/run-<timestamp>.log`; the manual steps below are what it's
+doing internally, useful for debugging a failed run or for RPi4B (no
+script yet):
+
 1. Build: `bitbake bootc-image-base` in the matching setup (raspberrypi5
    or raspberrypi4-64; background task, wait for completion).
 2. Push: `scripts/bootc-push.sh` (skopeo → `$REGISTRY`, tls-verify off).
@@ -47,19 +58,34 @@ setup you sourced (`bootc-raspberrypi5` → `RPI5_*`, `bootc-raspberrypi4-64`
    `socat $SERIAL_DEV,b115200,raw - >> scratch/serial.log` as a background
    task, with a Monitor on the log filtering
    `login:|Kernel panic|ostree|bootc|FAILED|emergency`.
-4. Stage + reboot: `ssh root@$PI_HOST 'bootc upgrade && systemctl reboot'`.
-5. Wait for ssh (poll in a background until-loop, ~180s budget). If it never
-   returns: power-cycle via `$POWER_OFF_CMD` / `$POWER_ON_CMD`, then check
-   which deployment the board is on (`bootc status`) before concluding
+4. Stage: `ssh root@$PI_HOST 'bootc upgrade'`, checked on its own — only
+   once this succeeds is there anything worth rolling back to on a later
+   failure. Then reboot as a **separate** ssh call,
+   `ssh root@$PI_HOST 'systemctl reboot'`, and ignore its exit code (the
+   reboot severing the connection can itself look like a failure).
+5. Wait for a fresh login prompt in the serial log (~120s budget) before
+   sending anything over serial — a fixed short sleep is not enough
+   (U-Boot + kernel + systemd boot took ~40s in testing) and sending
+   into a not-yet-ready getty silently loses the input. Scan only bytes
+   *after* the offset captured when the reboot was issued — serial.log is
+   append-only and never truncated, so a plain tail/grep for `login:` can
+   match a stale prompt left over from a previous boot.
+6. Wait for ssh (poll in a background until-loop, ~180s budget). If it never
+   returns: power-cycle via `$POWER_OFF_CMD` / `$POWER_ON_CMD` (same
+   login-prompt wait applies after power-on too), then check which
+   deployment the board is on (`bootc status`) before concluding
    anything — coming back on the old deployment means the new image failed,
    not the loop.
-6. Verify: `ssh root@$PI_HOST bootc status --format json` — the booted
+7. Verify: `ssh root@$PI_HOST bootc status --format json` — the booted
    image digest must equal the digest that was pushed. Then run the full
    gate: `bitbake bootc-image-base -c testimage` with the hardware-testing
    fragment (simpleremote).
-7. On failure: save `scratch/serial.log` and the testimage log next to your
+8. On failure: save `scratch/serial.log` and the testimage log next to your
    analysis; restore the board with `ssh root@$PI_HOST bootc rollback &&
-   systemctl reboot` (over serial if ssh is dead) before iterating.
+   systemctl reboot` (over serial if ssh is dead) before iterating —
+   but only if a new deployment was actually staged; a failure before
+   that point (e.g. the build itself) never touched the board, so
+   there's nothing to roll back and no reason to reboot it.
 
 ### Direct-Ethernet-cable rig (no DHCP on the link)
 
@@ -75,7 +101,10 @@ interface itself looking fine, check `nmcli device status` and
 Serial quirk: the first command sent immediately after a login prompt
 can lose its leading characters (login/getty still settling) — if a
 command's echo looks truncated or produces a bogus "not found" error,
-just resend it.
+just resend it. Don't send anything until you've actually seen a fresh
+`login:` in the serial log, scanning only bytes appended after the
+reboot — a fixed sleep guessed too short in practice, and the log is
+append-only so an old prompt can still be sitting in whatever you tail.
 
 ### Rules for the loop
 
