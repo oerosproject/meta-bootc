@@ -3,7 +3,7 @@ DESCRIPTION = "Transactional, in-place operating system updates using OCI/Docker
 container images. bootc is the key component in a broader mission of bootable \
 containers."
 HOMEPAGE = "https://github.com/bootc-dev/bootc"
-LICENSE = "Apache-2.0 | MIT"
+LICENSE = "${@'Apache-2.0 | MIT' if 'wrynose' in d.getVar('LAYERSERIES_CORENAMES').split() else 'Apache-2.0 OR MIT'}"
 LIC_FILES_CHKSUM = "file://LICENSE-APACHE;md5=fa818a259cbed7ce8bc2a22d35a464fc \
                     file://LICENSE-MIT;md5=b377b220f43d747efdec40d69fcaa69d"
 
@@ -85,9 +85,7 @@ RRECOMMENDS:${PN} = "podman"
 
 # Build only the binaries we ship; the workspace also carries xtask (manpage
 # generator, needs 'cargo run') and integration test harnesses.
-do_compile () {
-    oe_cargo_build --package bootc --package system-reinstall-bootc
-}
+CARGO_BUILD_FLAGS:append = " --package bootc --package system-reinstall-bootc"
 
 do_install () {
     install -D -m 0755 ${B}/target/${CARGO_TARGET_SUBDIR}/bootc ${D}${bindir}/bootc
